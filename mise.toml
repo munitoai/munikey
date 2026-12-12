@@ -1,0 +1,20 @@
+[tools]
+go = "1.27.5"
+
+[tasks.test]
+description = "Run every test with the race detector."
+run = "go test -race -count=1 ./..."
+
+[tasks.build]
+description = "Build the broker for this machine and the sandbox client for Linux, into dist/."
+run = """
+set -e
+V=${VERSION:-dev}
+mkdir -p dist
+go build -trimpath -ldflags "-s -w -X main.version=$V" -o dist/munito-broker ./cmd/munito-broker
+for a in amd64 arm64; do
+  GOOS=linux GOARCH=$a CGO_ENABLED=0 go build -trimpath \
+    -ldflags "-s -w -X github.com/munitoai/broker/internal/client.Version=$V" \
+    -o dist/munito-broker-client-linux-$a ./cmd/munito-broker-client
+done
+"""

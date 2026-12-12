@@ -1,0 +1,308 @@
+// Package config reads the broker's file: its sources, its profiles, and where it finds the sandbox client.
+package config
+
+import (
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/BurntSushi/toml"
+)
+
+const (
+	AwayTunnel = "tunnel"
+	AwayLease  = "lease"
+
+	DefaultMaxGrant = 24 * time.Hour
+	DefaultGrant    = 8 * time.Hour
+)
+
+// Config is the whole file, by default at ~/.config/munito-broker/broker.toml.
+type Config struct {
+	Infisical *Infisical          `toml:"infisical"`
+	Client    Client              `toml:"client"`
+	Profiles  map[string]*Profile `toml:"profiles"`
+}
+
+// Infisical is the project that `infisical:` references read from.
+type Infisical struct {
+	Site         string `toml:"site"`
+	Project      string `toml:"project"`
+	Environment  string `toml:"environment"`
+	ClientID     string `toml:"client_id"`
+	ClientSecret string `toml:"client_secret"`
+}
+
+// Client names the sandbox client binaries that the broker copies into a sandbox that has none.
+type Client struct {
+	LinuxAmd64 string `toml:"linux_amd64"`
+	LinuxArm64 string `toml:"linux_arm64"`
+}
+
+// Profile is a named set of rights. A grant gives one profile to one sandbox, or to all of them.
+type Profile struct {
+	Name     string            `toml:"-"`
+	MaxGrant Duration          `toml:"max_grant"`
+	GitHub   *GitHub           `toml:"github"`
+	Linear   *Linear           `toml:"linear"`
+	Secrets  map[string]string `toml:"secrets"`
+}
+
+// GitHub gives tokens of a GitHub App installation, cut to the repositories and permissions of the profile.
+// Token, a static token, is the weaker choice: a copy keeps all its rights until its owner changes it.
+type GitHub struct {
+	AppClientID    string            `toml:"app_client_id"`
+	PrivateKey     string            `toml:"private_key"`
+	InstallationID int64             `toml:"installation_id"`
+	Repositories   []string          `toml:"repositories"`
+	Permissions    map[string]string `toml:"permissions"`
+	Token          string            `toml:"token"`
+	Away           string            `toml:"away"`
+	API            string            `toml:"api"`
+}
+
+// Linear reaches Linear's MCP server with an OAuth token that the broker keeps, refreshes and never sends in
+// tunnel mode.
+type Linear struct {
+	ClientID   string   `toml:"client_id"`
+	Token      string   `toml:"token"`
+	Actor      string   `toml:"actor"`
+	Scopes     []string `toml:"scopes"`
+	Callback   string   `toml:"callback"`
+	MCP        string   `toml:"mcp"`
+	API        string   `toml:"api"`
+	Authorize  string   `toml:"authorize"`
+	AllowTools []string `toml:"allow_tools"`
+	DenyTools  []string `toml:"deny_tools"`
+	AskTools   []string `toml:"ask_tools"`
+	Away       string   `toml:"away"`
+}
+
+// Duration reads "24h" or "90m" from the file.
+type Duration struct{ time.Duration }
+
+func (d *Duration) UnmarshalText(text []byte) error {
+	parsed, err := time.ParseDuration(string(text))
+	if err != nil {
+		return err
+	}
+	d.Duration = parsed
+	return nil
+}
+
+func (d Duration) MarshalText() ([]byte, error) { return []byte(d.String()), nil }
+
+// DefaultPath is ~/.config/munito-broker/broker.toml, or $MUNITO_BROKER_CONFIG.
+func DefaultPath() string {
+	if p := os.Getenv("MUNITO_BROKER_CONFIG"); p != "" {
+		return p
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".config", "munito-broker", "broker.toml")
+}
+
+// Load reads and checks the file.
+func Load(file string) (*Config, error) {
+	var cfg Config
+	if _, err := toml.DecodeFile(file, &cfg); err != nil {
+		return nil, fmt.Errorf("read %s: %w", file, err)
+	}
+	if err := cfg.check(); err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	return &cfg, nil
+}
+
+// Parse reads the file from text, for tests.
+func Parse(text string) (*Config, error) {
+	var cfg Config
+	if _, err := toml.Decode(text, &cfg); err != nil {
+		return nil, err
+	}
+	if err := cfg.check(); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+// Profile returns the profile with this name.
+func (c *Config) Profile(name string) (*Profile, error) {
+	p, ok := c.Profiles[name]
+	if !ok {
+		return nil, fmt.Errorf("no profile %q: the file has %s", name, strings.Join(c.ProfileNames(), ", "))
+	}
+	return p, nil
+}
+
+// ProfileNames lists the profiles in order.
+func (c *Config) ProfileNames() []string {
+	names := make([]string, 0, len(c.Profiles))
+	for name := range c.Profiles {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func (c *Config) check() error {
+	if c.Infisical != nil {
+		if c.Infisical.Site == "" {
+			c.Infisical.Site = "https://app.infisical.com"
+		}
+		if c.Infisical.Project == "" || c.Infisical.ClientID == "" || c.Infisical.ClientSecret == "" {
+			return fmt.Errorf("infisical needs project, client_id and client_secret")
+		}
+		for _, ref := range []string{c.Infisical.ClientID, c.Infisical.ClientSecret} {
+			if strings.HasPrefix(ref, "infisical:") {
+				return fmt.Errorf("infisical cannot read its own credentials from infisical")
+			}
+		}
+	}
+	if len(c.Profiles) == 0 {
+		return fmt.Errorf("no profiles")
+	}
+	for name, p := range c.Profiles {
+		p.Name = name
+		if err := p.check(); err != nil {
+			return fmt.Errorf("profile %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func (p *Profile) check() error {
+	if p.MaxGrant.Duration == 0 {
+		p.MaxGrant.Duration = DefaultMaxGrant
+	}
+	if p.GitHub == nil && p.Linear == nil && len(p.Secrets) == 0 {
+		return fmt.Errorf("it gives nothing: add github, linear or secrets")
+	}
+	if g := p.GitHub; g != nil {
+		if g.API == "" {
+			g.API = "https://api.github.com"
+		}
+		if g.Away == "" {
+			g.Away = AwayTunnel
+		}
+		if err := checkAway(g.Away); err != nil {
+			return fmt.Errorf("github: %w", err)
+		}
+		switch {
+		case g.Token != "" && g.AppClientID != "":
+			return fmt.Errorf("github: give app_client_id or token, not both")
+		case g.Token != "":
+			if g.Away == AwayLease {
+				return fmt.Errorf("github: a static token is never a lease, because a copy outlives the grant")
+			}
+		case g.AppClientID == "" || g.PrivateKey == "" || g.InstallationID == 0:
+			return fmt.Errorf("github: an app needs app_client_id, private_key and installation_id")
+		case len(g.Repositories) == 0 || len(g.Permissions) == 0:
+			return fmt.Errorf("github: name the repositories and the permissions that the profile gives")
+		}
+	}
+	if l := p.Linear; l != nil {
+		if l.ClientID == "" || l.Token == "" {
+			return fmt.Errorf("linear needs client_id and token")
+		}
+		if l.Actor == "" {
+			l.Actor = "app"
+		}
+		if l.Actor != "app" && l.Actor != "user" {
+			return fmt.Errorf("linear: actor is app or user")
+		}
+		if len(l.Scopes) == 0 {
+			l.Scopes = []string{"read", "issues:create", "comments:create"}
+		}
+		if l.Callback == "" {
+			l.Callback = "http://127.0.0.1:8721/callback"
+		}
+		if l.MCP == "" {
+			l.MCP = "https://mcp.linear.app/mcp"
+		}
+		if l.API == "" {
+			l.API = "https://api.linear.app"
+		}
+		if l.Authorize == "" {
+			l.Authorize = "https://linear.app/oauth/authorize"
+		}
+		if l.Away == "" {
+			l.Away = AwayTunnel
+		}
+		if err := checkAway(l.Away); err != nil {
+			return fmt.Errorf("linear: %w", err)
+		}
+		for _, pattern := range slices.Concat(l.AllowTools, l.DenyTools, l.AskTools) {
+			if _, err := path.Match(pattern, ""); err != nil {
+				return fmt.Errorf("linear: bad tool pattern %q", pattern)
+			}
+		}
+	}
+	for name := range p.Secrets {
+		if !envName(name) {
+			return fmt.Errorf("secret %q is not an environment variable name", name)
+		}
+	}
+	return nil
+}
+
+func checkAway(away string) error {
+	if away != AwayTunnel && away != AwayLease {
+		return fmt.Errorf("away is %s or %s, not %q", AwayTunnel, AwayLease, away)
+	}
+	return nil
+}
+
+func envName(name string) bool {
+	if name == "" || (name[0] >= '0' && name[0] <= '9') {
+		return false
+	}
+	for _, r := range name {
+		if !(r == '_' || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')) {
+			return false
+		}
+	}
+	return true
+}
+
+// RepositoryNames are the names that GitHub's token request takes: without the owner.
+func (g *GitHub) RepositoryNames() []string {
+	names := make([]string, 0, len(g.Repositories))
+	for _, repo := range g.Repositories {
+		names = append(names, repo[strings.LastIndex(repo, "/")+1:])
+	}
+	return names
+}
+
+// Summary says in one line what the profile gives, for the approval prompt.
+func (p *Profile) Summary() string {
+	var parts []string
+	if g := p.GitHub; g != nil {
+		if g.Token != "" {
+			parts = append(parts, "GitHub (a static token, all its rights)")
+		} else {
+			var perms []string
+			for k, v := range g.Permissions {
+				perms = append(perms, k+" "+v)
+			}
+			sort.Strings(perms)
+			parts = append(parts, fmt.Sprintf("GitHub %s (%s)", strings.Join(g.Repositories, ", "), strings.Join(perms, ", ")))
+		}
+	}
+	if l := p.Linear; l != nil {
+		parts = append(parts, fmt.Sprintf("Linear as %s (%s)", l.Actor, strings.Join(l.Scopes, ", ")))
+	}
+	if len(p.Secrets) > 0 {
+		names := make([]string, 0, len(p.Secrets))
+		for name := range p.Secrets {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		parts = append(parts, "secrets "+strings.Join(names, ", "))
+	}
+	return strings.Join(parts, "; ")
+}

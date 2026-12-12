@@ -1,0 +1,41 @@
+# Munito Broker: put this file at ~/.config/munito-broker/broker.toml.
+# A reference such as "keychain:munito-broker/github-app-key" names where the broker reads a credential.
+# It reads each credential on this machine, and it never writes one to this file.
+
+# Optional. The `infisical:` references read from this project, with a machine identity.
+# [infisical]
+# site = "https://app.infisical.com"
+# project = "<project id>"
+# environment = "dev"
+# client_id = "keychain:munito-broker/infisical-client-id"
+# client_secret = "keychain:munito-broker/infisical-client-secret"
+
+[profiles.dev]
+# The longest grant that this profile allows. A grant without --for lasts 8 hours, or less.
+max_grant = "24h"
+
+# GitHub: tokens of a GitHub App installation, cut to these repositories and permissions, which end after one hour.
+[profiles.dev.github]
+app_client_id = "Iv23li..."
+private_key = "keychain:munito-broker/github-app-key"
+installation_id = 12345678
+repositories = ["acme/app", "acme/infra"]
+permissions = { contents = "write", pull_requests = "write" }
+# "tunnel": the sandbox asks for each token. "lease": the sandbox keeps its last token while this machine sleeps.
+away = "tunnel"
+
+# Linear: the broker reaches Linear's MCP server for the agent, with an OAuth sign-in that it keeps and refreshes.
+# Run `munito-broker login linear --profile dev` once after you create the OAuth app.
+[profiles.dev.linear]
+client_id = "<client id of your Linear OAuth app>"
+token = "keychain:munito-broker/linear-dev"
+actor = "app"
+scopes = ["read", "issues:create", "comments:create"]
+deny_tools = ["delete_*"]
+ask_tools = ["update_project"]
+# "lease": while this machine sleeps, the sandbox uses the access token until it ends, and filters the tools itself.
+away = "lease"
+
+# Static secrets reach one command at a time, through `munito-broker-client exec --secret NAME`. They are never a lease.
+[profiles.dev.secrets]
+OPENAI_API_KEY = "infisical:/agents/OPENAI_API_KEY"

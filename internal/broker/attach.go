@@ -1,0 +1,377 @@
+package broker
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/munitoai/broker/internal/channel"
+	"github.com/munitoai/broker/internal/config"
+	"github.com/munitoai/broker/internal/mcp"
+	"github.com/munitoai/broker/internal/wire"
+)
+
+// attachment is a grant in one sandbox: its keys, its socket here, and the SSH tunnel to its socket there.
+type attachment struct {
+	ID     string
+	Target string
+	grant  *grant
+	keys   channel.Keys
+	sock   string
+	home   string
+	server *http.Server
+	cancel context.CancelFunc
+	done   chan struct{}
+	d      *Daemon
+
+	mu    sync.Mutex
+	state string
+}
+
+func (a *attachment) status() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.state
+}
+
+func (a *attachment) setStatus(s string) {
+	a.mu.Lock()
+	a.state = s
+	a.mu.Unlock()
+}
+
+// attach prepares the sandbox, serves the attachment's socket, and keeps the tunnel up until the grant ends.
+func (d *Daemon) attach(ctx context.Context, g *grant, target string) error {
+	if !g.live(d.Now()) {
+		return errors.New("the grant has ended")
+	}
+	if existing := g.attachment(target); existing != nil {
+		return nil
+	}
+	a := &attachment{ID: newID("a_"), Target: target, grant: g, d: d, done: make(chan struct{}), state: "preparing"}
+	a.sock = filepath.Join(d.Home, "s", a.ID+".sock")
+	keys, err := channel.NewKeys(a.ID, g.Expires.Add(time.Hour))
+	if err != nil {
+		return err
+	}
+	a.keys = keys
+	if err := a.serve(); err != nil {
+		return err
+	}
+	if err := a.prepare(ctx); err != nil {
+		a.stop(false)
+		return err
+	}
+	g.mu.Lock()
+	if g.ended {
+		g.mu.Unlock()
+		a.stop(true)
+		return errors.New("the grant ended during the attachment")
+	}
+	g.attachments[target] = a
+	g.mu.Unlock()
+	loop, cancel := context.WithCancel(context.Background())
+	a.cancel = cancel
+	go a.keepTunnel(loop)
+	d.Audit.Record(Event{Event: "attach", Grant: g.ID, Profile: g.Profile, Target: target, Outcome: "attached"})
+	return nil
+}
+
+func (a *attachment) serve() error {
+	tlsConfig, err := channel.ServerConfig(a.keys)
+	if err != nil {
+		return err
+	}
+	_ = os.Remove(a.sock)
+	listener, err := net.Listen("unix", a.sock)
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(a.sock, 0o600); err != nil {
+		_ = listener.Close()
+		return err
+	}
+	a.server = &http.Server{Handler: a.handler(), ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = a.server.Serve(tls.NewListener(listener, tlsConfig)) }()
+	return nil
+}
+
+// The first step in the sandbox: write the grant file, remove a stale socket, and say what the sandbox has.
+const prepareScript = `set -e
+umask 077
+D="$HOME/.munito-broker"
+mkdir -p "$D/bin"
+rm -f "$D/broker.sock" "$D/lease.json"
+printf '%%s' '%s' | base64 -d > "$D/grant.json.tmp"
+mv "$D/grant.json.tmp" "$D/grant.json"
+C=""
+if [ -x "$D/bin/munito-broker-client" ]; then C="$D/bin/munito-broker-client"
+elif command -v munito-broker-client >/dev/null 2>&1; then C="$(command -v munito-broker-client)"; fi
+echo "home=$HOME"
+echo "arch=$(uname -m)"
+echo "client=$C"
+echo "git=$(command -v git || true)"
+`
+
+func (a *attachment) prepare(ctx context.Context) error {
+	g := a.grant
+	file, err := json.Marshal(grantFile(g, a))
+	if err != nil {
+		return err
+	}
+	script := fmt.Sprintf(prepareScript, base64.StdEncoding.EncodeToString(file))
+	out, err := a.d.Remote.Run(ctx, a.Target, "sh -s", strings.NewReader(script))
+	if err != nil {
+		return fmt.Errorf("prepare the sandbox: %w", err)
+	}
+	facts := parseFacts(out)
+	a.home = facts["home"]
+	if a.home == "" {
+		return fmt.Errorf("prepare the sandbox: it did not say its home folder")
+	}
+	client := facts["client"]
+	if client == "" {
+		if client, err = a.upload(ctx, facts["arch"]); err != nil {
+			return err
+		}
+	}
+	var setup []string
+	if g.profile.GitHub != nil && facts["git"] != "" {
+		setup = append(setup, fmt.Sprintf("git config --global credential.https://github.com.helper %s", shellQuote("!"+client+" git")))
+	}
+	if g.profile.Linear != nil {
+		// A new session keeps the server alive after the SSH session that started it ends.
+		setup = append(setup, fmt.Sprintf(`L="$HOME/.munito-broker/mcp.log"; if command -v setsid >/dev/null 2>&1; `+
+			`then setsid %[1]s mcp serve </dev/null >"$L" 2>&1 & else nohup %[1]s mcp serve </dev/null >"$L" 2>&1 & fi`,
+			shellQuote(client)))
+	}
+	if len(setup) > 0 {
+		if _, err := a.d.Remote.Run(ctx, a.Target, "sh -s", strings.NewReader(strings.Join(setup, "\n")+"\n")); err != nil {
+			return fmt.Errorf("set up the sandbox client: %w", err)
+		}
+	}
+	return nil
+}
+
+// upload copies the sandbox client into a sandbox that has none.
+func (a *attachment) upload(ctx context.Context, machine string) (string, error) {
+	arch := map[string]string{"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}[machine]
+	if arch == "" {
+		return "", fmt.Errorf("the sandbox runs on %q, and the broker has no client for it", machine)
+	}
+	binary, err := a.d.ClientBinary(a.grant.cfg, arch)
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(binary)
+	if err != nil {
+		return "", err
+	}
+	command := `D="$HOME/.munito-broker/bin" && mkdir -p "$D" && cat > "$D/.client.tmp" && chmod 755 "$D/.client.tmp" && mv "$D/.client.tmp" "$D/munito-broker-client"`
+	if _, err := a.d.Remote.Run(ctx, a.Target, command, bytes.NewReader(data)); err != nil {
+		return "", fmt.Errorf("copy the client into the sandbox: %w", err)
+	}
+	return a.home + "/.munito-broker/bin/munito-broker-client", nil
+}
+
+// keepTunnel runs the SSH tunnel, and starts it again after a pause when it ends, until the attachment stops.
+func (a *attachment) keepTunnel(ctx context.Context) {
+	defer close(a.done)
+	remote := a.home + "/" + wire.Dir + "/" + wire.SocketName
+	pause := time.Second
+	for first := true; ctx.Err() == nil; first = false {
+		if !first {
+			// A killed tunnel can leave its socket behind, and a server may refuse to bind over it.
+			_, _ = a.d.Remote.Run(ctx, a.Target, `rm -f "$HOME/.munito-broker/broker.sock"`, nil)
+		}
+		a.setStatus("connecting")
+		started := time.Now()
+		timer := time.AfterFunc(3*time.Second, func() { a.setStatus("connected") })
+		err := a.d.Remote.Tunnel(ctx, a.Target, remote, a.sock)
+		timer.Stop()
+		if ctx.Err() != nil {
+			return
+		}
+		if time.Since(started) > time.Minute {
+			pause = time.Second
+		}
+		reason := "the tunnel ended"
+		if err != nil {
+			reason = err.Error()
+		}
+		a.setStatus("waiting: " + reason)
+		log.Printf("attachment %s on %s: %s; again in %s", a.ID, a.Target, reason, pause)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(pause):
+		}
+		pause = min(pause*2, 30*time.Second)
+	}
+}
+
+// stop ends the tunnel and the socket. With clean, it also removes the grant file from the sandbox.
+func (a *attachment) stop(clean bool) {
+	if a.cancel != nil {
+		a.cancel()
+		<-a.done
+	}
+	if a.server != nil {
+		_ = a.server.Close()
+	}
+	_ = os.Remove(a.sock)
+	if clean {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		_, _ = a.d.Remote.Run(ctx, a.Target, `D="$HOME/.munito-broker"; rm -f "$D/grant.json" "$D/lease.json" "$D/broker.sock"`, nil)
+	}
+}
+
+func grantFile(g *grant, a *attachment) wire.GrantFile {
+	file := wire.GrantFile{Version: wire.Version, Grant: g.ID, Attach: a.ID, Profile: g.Profile, Expires: g.Expires,
+		Keys: channel.Keys{ServerCert: a.keys.ServerCert, ClientCert: a.keys.ClientCert, ClientKey: a.keys.ClientKey}}
+	if gh := g.profile.GitHub; gh != nil {
+		file.Services.GitHub = &wire.GitHub{Away: gh.Away, Repositories: gh.Repositories}
+	}
+	if l := g.profile.Linear; l != nil {
+		file.Services.Linear = &wire.Linear{Away: l.Away, MCP: l.MCP, Filter: linearFilter(l)}
+	}
+	for name := range g.profile.Secrets {
+		file.Services.Secrets = append(file.Services.Secrets, name)
+	}
+	return file
+}
+
+func linearFilter(l *config.Linear) mcp.Filter {
+	return mcp.Filter{Allow: l.AllowTools, Deny: l.DenyTools, Ask: l.AskTools}
+}
+
+func parseFacts(out string) map[string]string {
+	facts := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			facts[key] = value
+		}
+	}
+	return facts
+}
+
+// handler is the API that the sandbox client reaches through the tunnel.
+func (a *attachment) handler() http.Handler {
+	g, d := a.grant, a.d
+	mux := http.NewServeMux()
+	live := func(w http.ResponseWriter) bool {
+		if !g.live(d.Now()) {
+			writeError(w, http.StatusForbidden, errors.New("the grant has ended"))
+			return false
+		}
+		return true
+	}
+	record := func(e Event) {
+		e.Grant, e.Profile, e.Target = g.ID, g.Profile, a.Target
+		d.Audit.Record(e)
+	}
+	answer := func(w http.ResponseWriter, e Event, v any, err error) {
+		if err == nil {
+			e.Outcome = "given"
+			record(e)
+			writeJSON(w, http.StatusOK, v)
+			return
+		}
+		var r refused
+		if errors.As(err, &r) {
+			e.Outcome = "refused"
+			record(e)
+			writeError(w, http.StatusForbidden, err)
+			return
+		}
+		e.Outcome = "failed"
+		record(e)
+		log.Printf("grant %s: %s: %v", g.ID, e.Service, err)
+		writeError(w, http.StatusBadGateway, fmt.Errorf("the broker could not get the %s credential; see its log", e.Service))
+	}
+	mux.HandleFunc("GET /v1/grant", func(w http.ResponseWriter, r *http.Request) {
+		if live(w) {
+			file := grantFile(g, a)
+			file.Keys = channel.Keys{}
+			writeJSON(w, http.StatusOK, file)
+		}
+	})
+	mux.HandleFunc("POST /v1/token", func(w http.ResponseWriter, r *http.Request) {
+		var req wire.TokenRequest
+		if !live(w) || !readJSON(w, r, &req) {
+			return
+		}
+		event := Event{Event: "token", Service: req.Service, Detail: req.Repository}
+		switch req.Service {
+		case "github":
+			token, err := d.Services.GitHub(r.Context(), g, req.Repository)
+			answer(w, event, token, err)
+		case "linear":
+			token, err := d.Services.LinearLease(r.Context(), g)
+			answer(w, event, token, err)
+		default:
+			answer(w, event, nil, refusal(fmt.Sprintf("no service %q", req.Service)))
+		}
+	})
+	mux.HandleFunc("POST /v1/secret", func(w http.ResponseWriter, r *http.Request) {
+		var req wire.SecretRequest
+		if !live(w) || !readJSON(w, r, &req) {
+			return
+		}
+		value, err := d.Services.Secret(r.Context(), g, req.Name)
+		answer(w, Event{Event: "secret", Service: "secrets", Detail: req.Name}, wire.SecretResponse{Value: value}, err)
+	})
+	if l := g.profile.Linear; l != nil {
+		tokens := d.Services.LinearTokens(g)
+		proxy, err := mcp.New(l.MCP, func(ctx context.Context) (string, error) {
+			set, err := tokens.Access(ctx)
+			return set.AccessToken, err
+		}, linearFilter(l))
+		if err == nil {
+			proxy.Ask = func(ctx context.Context, tool string) bool {
+				ok, err := d.Approver.Approve(ctx, fmt.Sprintf("Allow the agent in %s to call the Linear tool %s?", a.Target, tool))
+				return err == nil && ok
+			}
+			proxy.Record = func(tool string, decision mcp.Decision) {
+				record(Event{Event: "mcp", Service: "linear", Detail: tool, Outcome: decision.String()})
+			}
+			mux.Handle("/v1/mcp/linear", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if live(w) {
+					proxy.ServeHTTP(w, r)
+				}
+			}))
+		}
+	}
+	return mux
+}
+
+// FindClientBinary finds the sandbox client: in the file, or beside the broker as munito-broker-client-linux-<arch>.
+func FindClientBinary(cfg *config.Config, arch string) (string, error) {
+	if cfg != nil {
+		if path := map[string]string{"amd64": cfg.Client.LinuxAmd64, "arm64": cfg.Client.LinuxArm64}[arch]; path != "" {
+			return path, nil
+		}
+	}
+	exe, err := os.Executable()
+	if err == nil {
+		candidate := filepath.Join(filepath.Dir(exe), "munito-broker-client-linux-"+arch)
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate, nil
+		}
+	}
+	return "", fmt.Errorf("the sandbox has no client, and the broker has none for linux/%s: "+
+		"put munito-broker-client-linux-%s beside the broker, or set [client] linux_%s in the file", arch, arch, arch)
+}
