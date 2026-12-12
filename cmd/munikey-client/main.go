@@ -1,4 +1,4 @@
-// Command munito-broker-client runs in the sandbox. Git, the GitHub CLI, MCP clients and scripts ask it for the
+// Command munikey-client runs in the sandbox. Git, the GitHub CLI, MCP clients and scripts ask it for the
 // credentials of the grant, and it asks the broker on the person's machine.
 package main
 
@@ -13,19 +13,19 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/munitoai/broker/internal/client"
-	"github.com/munitoai/broker/internal/wire"
+	"github.com/munitoai/munikey/internal/client"
+	"github.com/munitoai/munikey/internal/wire"
 )
 
-const usage = `munito-broker-client gives the credentials of the current grant to the tools of this sandbox.
+const usage = `munikey-client gives the credentials of the current grant to the tools of this sandbox.
 
 Usage:
-  munito-broker-client git get|store|erase        a credential helper of git, for github.com
-  munito-broker-client token github|linear [--repo OWNER/NAME]
-  munito-broker-client exec [--github-env GH_TOKEN] [--linear-env NAME] [--secret NAME|ENV=NAME]... -- COMMAND...
-  munito-broker-client mcp serve [--listen 127.0.0.1:8719]
-  munito-broker-client status
-  munito-broker-client version
+  munikey-client git get|store|erase        a credential helper of git, for github.com
+  munikey-client token github|linear [--repo OWNER/NAME]
+  munikey-client exec [--github-env GH_TOKEN] [--linear-env NAME] [--secret NAME|ENV=NAME]... -- COMMAND...
+  munikey-client mcp serve [--listen 127.0.0.1:8719]
+  munikey-client status
+  munikey-client version
 `
 
 func main() {
@@ -53,7 +53,7 @@ func main() {
 	case "status":
 		err = status(ctx, dir)
 	case "version", "--version":
-		fmt.Println("munito-broker-client", client.Version)
+		fmt.Println("munikey-client", client.Version)
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 	default:
@@ -61,7 +61,7 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "munito-broker-client:", err)
+		fmt.Fprintln(os.Stderr, "munikey-client:", err)
 		os.Exit(1)
 	}
 }
@@ -124,7 +124,7 @@ func mcp(ctx context.Context, dir string, args []string) error {
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "munito-broker-client serves MCP at http://%s/linear\n", *listen)
+	fmt.Fprintf(os.Stderr, "munikey-client serves MCP at http://%s/linear\n", *listen)
 	return client.ServeMCP(ctx, dir, *listen)
 }
 
@@ -136,9 +136,9 @@ func status(ctx context.Context, dir string) error {
 	g := c.Grant
 	fmt.Printf("grant %s (%s), until %s\n", g.Grant, g.Profile, g.Expires.Local().Format(time.RFC1123))
 	if c.Reachable(ctx) {
-		fmt.Println("broker: reachable")
+		fmt.Println("munikey: reachable")
 	} else {
-		fmt.Println("broker: away")
+		fmt.Println("munikey: away")
 	}
 	if gh := g.Services.GitHub; gh != nil {
 		repositories := "all the repositories of its token"

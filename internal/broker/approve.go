@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/munitoai/broker/internal/config"
+	"github.com/munitoai/munikey/internal/config"
 )
 
 // ApprovalTimeout is how long the person has to answer. No answer is a refusal.
@@ -197,7 +197,7 @@ func (d Dialog) Approve(ctx context.Context, question Approval) (bool, error) {
 	defer cancel()
 	switch runtime.GOOS {
 	case "darwin":
-		script := fmt.Sprintf(`display dialog %s with title "Munito Broker" buttons {"Deny", "Approve"} `+
+		script := fmt.Sprintf(`display dialog %s with title "Munikey" buttons {"Deny", "Approve"} `+
 			`default button "Deny" cancel button "Deny" with icon caution giving up after %d`,
 			appleString(question.Message), int(timeout.Seconds()))
 		out, err := exec.CommandContext(ctx, "/usr/bin/osascript", "-e", script).Output()
@@ -212,7 +212,7 @@ func (d Dialog) Approve(ctx context.Context, question Approval) (bool, error) {
 		if err != nil {
 			return false, errNoDialog
 		}
-		cmd := exec.CommandContext(ctx, zenity, "--question", "--title=Munito Broker", "--text="+question.Message,
+		cmd := exec.CommandContext(ctx, zenity, "--question", "--title=Munikey", "--text="+question.Message,
 			"--ok-label=Approve", "--cancel-label=Deny", fmt.Sprintf("--timeout=%d", int(timeout.Seconds())))
 		return cmd.Run() == nil, nil
 	}

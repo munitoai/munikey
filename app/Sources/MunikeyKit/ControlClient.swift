@@ -8,21 +8,21 @@ public struct ControlClient: Sendable {
         http = UnixHTTPClient(socketPath: socketPath)
     }
 
-    /// ~/.munito-broker, or $MUNITO_BROKER_HOME, as the broker uses.
+    /// ~/.munikey, or $MUNIKEY_HOME, as the broker uses.
     public static var home: URL {
-        if let dir = ProcessInfo.processInfo.environment["MUNITO_BROKER_HOME"], !dir.isEmpty {
+        if let dir = ProcessInfo.processInfo.environment["MUNIKEY_HOME"], !dir.isEmpty {
             return URL(fileURLWithPath: dir, isDirectory: true)
         }
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".munito-broker", isDirectory: true)
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".munikey", isDirectory: true)
     }
 
     public static var defaultSocketPath: String { home.appendingPathComponent("control.sock").path }
 
-    /// ~/.config/munito-broker/broker.toml, or $MUNITO_BROKER_CONFIG.
+    /// ~/.config/munikey/munikey.toml, or $MUNIKEY_CONFIG.
     public static var defaultConfigPath: String {
-        if let file = ProcessInfo.processInfo.environment["MUNITO_BROKER_CONFIG"], !file.isEmpty { return file }
+        if let file = ProcessInfo.processInfo.environment["MUNIKEY_CONFIG"], !file.isEmpty { return file }
         return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".config/munito-broker/broker.toml").path
+            .appendingPathComponent(".config/munikey/munikey.toml").path
     }
 
     public func isRunning() async -> Bool {

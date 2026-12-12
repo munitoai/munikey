@@ -12,14 +12,14 @@ max_grant = "24h"
 
 [profiles.dev.github]
 app_client_id = "Iv23liExample"
-private_key = "keychain:munito-broker/github-app-key"
+private_key = "keychain:munikey/github-app-key"
 installation_id = 42
-repositories = ["munitoai/broker", "monorepo"]
+repositories = ["munitoai/munikey", "monorepo"]
 permissions = { contents = "write", pull_requests = "write" }
 
 [profiles.dev.linear]
 client_id = "linear-client"
-token = "keychain:munito-broker/linear-dev"
+token = "keychain:munikey/linear-dev"
 deny_tools = ["delete_*"]
 away = "lease"
 
@@ -42,11 +42,11 @@ func TestAFullProfileGetsItsDefaults(t *testing.T) {
 	if p.Linear.Actor != "app" || p.Linear.MCP != "https://mcp.linear.app/mcp" || p.Linear.Away != AwayLease {
 		t.Fatalf("linear defaults: %+v", p.Linear)
 	}
-	if got := p.GitHub.RepositoryNames(); strings.Join(got, ",") != "broker,monorepo" {
+	if got := p.GitHub.RepositoryNames(); strings.Join(got, ",") != "munikey,monorepo" {
 		t.Fatalf("names: %v", got)
 	}
 	summary := p.Summary()
-	for _, want := range []string{"munitoai/broker", "contents write", "Linear as app", "secrets OPENAI_API_KEY"} {
+	for _, want := range []string{"munitoai/munikey", "contents write", "Linear as app", "secrets OPENAI_API_KEY"} {
 		if !strings.Contains(summary, want) {
 			t.Fatalf("summary %q lacks %q", summary, want)
 		}

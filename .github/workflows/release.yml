@@ -44,19 +44,19 @@ jobs:
           for target in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do
             os=${target%/*} arch=${target#*/}
             GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" \
-              -o "dist/cli/munito-broker-$os-$arch" ./cmd/munito-broker
+              -o "dist/cli/munikey-$os-$arch" ./cmd/munikey
           done
-          cp "dist/Munito Broker.app/Contents/Resources/bin/munito-broker-client-linux-"* dist/cli/
+          cp "dist/Munikey.app/Contents/Resources/bin/munikey-client-linux-"* dist/cli/
           (cd dist/cli && shasum -a 256 -- * > SHA256SUMS)
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            dist/Munito-Broker-*.zip
-            dist/cli/munito-broker-*
+            dist/Munikey-*.zip
+            dist/cli/munikey-*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: munito-broker
+          name: munikey
           path: |
-            dist/Munito-Broker-*.zip
+            dist/Munikey-*.zip
             dist/cli/
           if-no-files-found: error

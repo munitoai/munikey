@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import BrokerKit
+@testable import MunikeyKit
 
 @Suite struct HTTPReaderTests {
     @Test func aChunkedAnswerReadsWholeAcrossSplitPieces() throws {

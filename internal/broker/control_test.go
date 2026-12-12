@@ -29,7 +29,7 @@ func do(t *testing.T, c *http.Client, method, path string, body any, out any) in
 	if body != nil {
 		_ = json.NewEncoder(&payload).Encode(body)
 	}
-	req, _ := http.NewRequest(method, "http://broker"+path, &payload)
+	req, _ := http.NewRequest(method, "http://munikey"+path, &payload)
 	resp, err := c.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +59,7 @@ func serveRig(t *testing.T) (*rig, *http.Client) {
 	t.Cleanup(func() { stop(); <-done })
 	c := control(t, r.d.Home)
 	for range 100 {
-		if resp, err := c.Get("http://broker/v1/health"); err == nil {
+		if resp, err := c.Get("http://munikey/v1/health"); err == nil {
 			_ = resp.Body.Close()
 			return r, c
 		}
@@ -73,7 +73,7 @@ func serveRig(t *testing.T) (*rig, *http.Client) {
 func events(t *testing.T, c *http.Client) (<-chan HubEvent, func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://broker/v1/events", nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://munikey/v1/events", nil)
 	resp, err := c.Do(req)
 	if err != nil {
 		t.Fatal(err)

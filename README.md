@@ -1,7 +1,8 @@
-# Munito Broker
+# Munikey
 
-Munito Broker gives coding agents in remote sandboxes short, scoped credentials from your machine. Your credentials
-stay on your machine. An agent gets only the rights of a named profile, for a limited time, after one approval.
+**Just-in-time access for agents.** Munikey gives coding agents in remote sandboxes short, scoped credentials from
+your machine. Your credentials stay on your machine. An agent gets only the rights of a named profile, for a limited
+time, after one approval. Like the valet key of a car, a grant starts the car, but it does not open the trunk.
 
 It works with each sandbox provider whose SSH server forwards a remote Unix socket, and with ADEs such as Orca.
 [RFD 0011](https://github.com/munitoai/monorepo/blob/main/docs/rfd/0011-credential-broker.md) records the design and
@@ -12,7 +13,7 @@ the alternatives that it rejected.
 ```
 your machine                                                 a remote sandbox
 ┌──────────────────────────────┐                             ┌──────────────────────────────────┐
-│ munito-broker                │   ssh -R, mutual TLS that   │ munito-broker-client             │
+│ munikey                      │   ssh -R, mutual TLS that   │ munikey-client                   │
 │  Keychain, Infisical         │   belongs to one grant      │  git credential helper           │
 │  profiles, grants, audit  ◄──┼─────────────────────────────┼─ exec -- gh, npm, scripts        │
 │  GitHub App, Linear OAuth    │                             │  MCP at 127.0.0.1:8719/linear    │
@@ -25,16 +26,16 @@ your machine                                                 a remote sandbox
   gets what the profile allows with no more prompts.
 - **A grant for all sandboxes** is an explicit choice. Each sandbox that you attach then gets the profile with no
   prompt, as an agent that runs with its permission prompts off.
-- **GitHub tokens are minted for each request.** The broker keeps the private key of a GitHub App, and mints an
+- **GitHub tokens are minted for each request.** Munikey keeps the private key of a GitHub App, and mints an
   installation token with only the repositories and permissions of the profile. GitHub ends it after one hour.
-- **Linear goes through MCP.** The broker keeps a Linear OAuth sign-in, refreshes it, and reaches Linear's MCP server
+- **Linear goes through MCP.** Munikey keeps a Linear OAuth sign-in, refreshes it, and reaches Linear's MCP server
   for the agent. It hides and refuses the tools that the profile denies, and it asks you about the tools that need a
   prompt.
-- **Static secrets reach one command at a time**, through `munito-broker-client exec`. The broker marks them as weaker,
+- **Static secrets reach one command at a time**, through `munikey-client exec`. Munikey marks them as weaker,
   because a copy keeps all its rights until you change it.
 - **The channel is end-to-end encrypted.** Each attachment has its own pair of certificates, so an SSH server that ends
   SSH at its edge sees only encrypted bytes.
-- **The audit trail stays on your machine.** It records each grant, each credential that the broker gave or refused,
+- **The audit trail stays on your machine.** It records each grant, each credential that Munikey gave or refused,
   and each MCP call, and never a credential.
 
 ## While your machine sleeps
@@ -45,20 +46,20 @@ Each service in a profile has an away mode:
 |---|---|---|
 | While your machine sleeps | the service stops | it works until the lease ends: one hour for GitHub, 24 hours for Linear |
 | What stays in the sandbox | nothing | the last token, until it ends |
-| The filter of MCP tools | applied by the broker | applied by the client in the sandbox |
+| The filter of MCP tools | applied by Munikey | applied by the client in the sandbox |
 
-When a grant ends early, the broker revokes each lease that it gave, where the service can revoke it. A static secret
+When a grant ends early, Munikey revokes each lease that it gave, where the service can revoke it. A static secret
 is never a lease.
 
 ## The app
 
-Munito Broker for macOS lives in the menu bar. It shows each open grant with its sandboxes and its time left, and it
-revokes a grant in one click. When the broker needs your approval, a panel shows the profile, the sandbox, the length
+Munikey for macOS lives in the menu bar. It shows each open grant with its sandboxes and its time left, and it
+revokes a grant in one click. When Munikey needs your approval, a panel shows the profile, the sandbox, the length
 and each right, and you approve it with Touch ID. Settings show the profiles, the activity, and whether the app opens
 at login.
 
-The app carries the broker and the sandbox clients, and it starts the broker when none runs. The command line uses the
-same broker, so a grant that a terminal starts is approved in the app.
+The app carries the Munikey service and the sandbox clients, and it starts the service when none runs. The command line
+uses the same service, so a grant that a terminal starts is approved in the app.
 
 ## Install
 
@@ -66,66 +67,66 @@ The first release is not published yet. Build from source with [mise](https://mi
 
 ```bash
 mise install
-mise run build:app  # dist/Munito Broker.app: the app, the broker and the sandbox clients
-mise run build      # dist/munito-broker, and the sandbox clients for Linux on amd64 and arm64
+mise run build:app  # dist/Munikey.app: the app, the service and the sandbox clients
+mise run build      # dist/munikey, and the sandbox clients for Linux on amd64 and arm64
 ```
 
 The app has an ad-hoc signature, so it runs on the Mac that built it. A Developer ID signature needs
-`SIGN_IDENTITY`. Settings copy the command that puts the broker of the app on your `PATH`.
+`SIGN_IDENTITY`. Settings copy the command that puts the `munikey` command of the app on your `PATH`.
 
-Without the app, keep the two sandbox clients beside `munito-broker`. When a sandbox has no client, the broker copies
-the one for its architecture into `~/.munito-broker/bin`.
+Without the app, keep the two sandbox clients beside `munikey`. When a sandbox has no client, Munikey copies
+the one for its architecture into `~/.munikey/bin`.
 
 ## Set up
 
-1. Copy [examples/broker.toml](examples/broker.toml) to `~/.config/munito-broker/broker.toml`, and edit the profiles.
+1. Copy [examples/munikey.toml](examples/munikey.toml) to `~/.config/munikey/munikey.toml`, and edit the profiles.
 2. For GitHub, create a GitHub App with the permissions that your profiles need, and install it on your repositories.
    Store its private key in the Keychain:
 
    ```bash
-   munito-broker store keychain:munito-broker/github-app-key < my-app.private-key.pem
+   munikey store keychain:munikey/github-app-key < my-app.private-key.pem
    ```
 
 3. For Linear, create an OAuth application in Linear, with the callback `http://127.0.0.1:8721/callback`. Then sign in
    once:
 
    ```bash
-   munito-broker login linear --profile dev
+   munikey login linear --profile dev
    ```
 
 4. Check each source. `--mint` also mints one GitHub token and revokes it at once.
 
    ```bash
-   munito-broker check --mint
+   munikey check --mint
    ```
 
 ## Use
 
 ```bash
 # One sandbox, after one approval. The target is an SSH destination or a host of your SSH config.
-munito-broker grant start --profile dev --target my-sandbox --for 8h
+munikey grant start --profile dev --target my-sandbox --for 8h
 
 # All sandboxes, after one approval. Then attach each sandbox with no prompt.
-munito-broker grant start --profile dev --all --for 24h
-munito-broker attach --target another-sandbox
+munikey grant start --profile dev --all --for 24h
+munikey attach --target another-sandbox
 
-munito-broker grant list
-munito-broker grant revoke g_abcd1234
-munito-broker audit
+munikey grant list
+munikey grant revoke g_abcd1234
+munikey audit
 ```
 
-The broker starts in the background at the first command. With the app open, the app asks you, with Touch ID.
+The Munikey service starts in the background at the first command. With the app open, the app asks you, with Touch ID.
 Without it, a command in a terminal asks you there, and a command with no terminal, such as a step of an ADE, shows a
 dialog on macOS, or zenity on Linux.
 
 In the sandbox:
 
 ```bash
-git push                                                    # the credential helper asks the broker
-munito-broker-client exec --github-env GH_TOKEN -- gh pr list
-munito-broker-client exec --secret OPENAI_API_KEY -- python eval.py
+git push                                                    # the credential helper asks Munikey
+munikey-client exec --github-env GH_TOKEN -- gh pr list
+munikey-client exec --secret OPENAI_API_KEY -- python eval.py
 claude mcp add --transport http linear http://127.0.0.1:8719/linear
-munito-broker-client status
+munikey-client status
 ```
 
 ## What it does not protect
@@ -142,14 +143,14 @@ the security model and the rules of its supply chain.
 
 | Folder | Holds |
 |---|---|
-| `cmd/`, `internal/` | the broker, its command line, and the sandbox client, in Go |
-| `app/` | the macOS app, in SwiftUI, and `BrokerKit`, its client of the broker |
+| `cmd/`, `internal/` | the Munikey service, its command line, and the sandbox client, in Go |
+| `app/` | the macOS app, in SwiftUI, and `MunikeyKit`, its client of the service |
 | `scripts/` | the build of the app bundle, and its icon |
 
 ## Not built yet
 
-- Munito Gateway, the hosted mode for each service, on your own server or deployed on Munito in one step.
-- Approvals on a phone, through Munito Gateway.
+- Munikey Cloud, the hosted mode for each service, on your own server or deployed on Munito in one step.
+- Approvals on a phone, through Munikey Cloud.
 - Transports other than SSH.
 
 ## License

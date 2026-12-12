@@ -1,5 +1,5 @@
 import AppKit
-import BrokerKit
+import MunikeyKit
 import SwiftUI
 
 enum WindowID {
@@ -8,7 +8,7 @@ enum WindowID {
 
 /// A menu bar app: it has no Dock icon, and its windows open from the menu bar item.
 @main
-struct MunitoBrokerApp: App {
+struct MunikeyApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     private let model = BrokerModel.shared
     private let loginItem = LoginItem.shared
@@ -19,7 +19,7 @@ struct MunitoBrokerApp: App {
                 .environment(model)
         } label: {
             Image(systemName: model.grants.isEmpty ? "key.horizontal" : "key.horizontal.fill")
-                .accessibilityLabel(Text("Munito Broker"))
+                .accessibilityLabel(Text("Munikey"))
         }
         .menuBarExtraStyle(.window)
 

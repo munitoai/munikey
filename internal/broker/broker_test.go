@@ -23,8 +23,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/munitoai/broker/internal/client"
-	"github.com/munitoai/broker/internal/wire"
+	"github.com/munitoai/munikey/internal/client"
+	"github.com/munitoai/munikey/internal/wire"
 )
 
 // sandboxes runs each remote command on this machine, in a home folder for each target, and forwards each tunnel
@@ -213,7 +213,7 @@ func newRig(t *testing.T) *rig {
 	t.Setenv("BROKER_TEST_FOO", "the-foo-value")
 	fakeClient := filepath.Join(dir, "client")
 	_ = os.WriteFile(fakeClient, []byte("#!/bin/sh\nexit 0\n"), 0o755)
-	cfgFile := filepath.Join(dir, "broker.toml")
+	cfgFile := filepath.Join(dir, "munikey.toml")
 	_ = os.WriteFile(cfgFile, []byte(fmt.Sprintf(`
 [client]
 linux_amd64 = %[5]q
@@ -314,7 +314,7 @@ func TestAGrantGivesItsProfileAndOnlyItsProfileThroughTheTunnel(t *testing.T) {
 	}
 	config, _ := exec.Command("git", "config", "--file", filepath.Join(r.remote.home("sbx-1"), ".gitconfig"),
 		"credential.https://github.com.helper").Output()
-	if !strings.HasSuffix(strings.TrimSpace(string(config)), "munito-broker-client git") {
+	if !strings.HasSuffix(strings.TrimSpace(string(config)), "munikey-client git") {
 		t.Fatalf("git helper config %q", config)
 	}
 

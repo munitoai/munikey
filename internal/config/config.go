@@ -22,7 +22,7 @@ const (
 	DefaultGrant    = 8 * time.Hour
 )
 
-// Config is the whole file, by default at ~/.config/munito-broker/broker.toml.
+// Config is the whole file, by default at ~/.config/munikey/munikey.toml.
 type Config struct {
 	Infisical *Infisical          `toml:"infisical"`
 	Client    Client              `toml:"client"`
@@ -97,13 +97,13 @@ func (d *Duration) UnmarshalText(text []byte) error {
 
 func (d Duration) MarshalText() ([]byte, error) { return []byte(d.String()), nil }
 
-// DefaultPath is ~/.config/munito-broker/broker.toml, or $MUNITO_BROKER_CONFIG.
+// DefaultPath is ~/.config/munikey/munikey.toml, or $MUNIKEY_CONFIG.
 func DefaultPath() string {
-	if p := os.Getenv("MUNITO_BROKER_CONFIG"); p != "" {
+	if p := os.Getenv("MUNIKEY_CONFIG"); p != "" {
 		return p
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".config", "munito-broker", "broker.toml")
+	return filepath.Join(home, ".config", "munikey", "munikey.toml")
 }
 
 // Load reads and checks the file.

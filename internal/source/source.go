@@ -1,5 +1,5 @@
 // Package source reads root credentials where the person keeps them: the macOS Keychain, Infisical, an environment
-// variable or a file. A reference names one value, such as "keychain:munito-broker/github-app-key".
+// variable or a file. A reference names one value, such as "keychain:munikey/github-app-key".
 package source
 
 import (
@@ -20,11 +20,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/munitoai/broker/internal/config"
+	"github.com/munitoai/munikey/internal/config"
 )
 
 // The broker stores what it writes to the Keychain in base64, so a value never needs quoting.
-const written = "munito-broker:b64:"
+const written = "munikey:b64:"
 
 // Resolver reads and writes references.
 type Resolver struct {
@@ -59,7 +59,7 @@ func Parse(ref string) (Ref, error) {
 	case "keychain":
 		service, account, _ := strings.Cut(rest, "/")
 		if account == "" {
-			account = "munito-broker"
+			account = "munikey"
 		}
 		return Ref{Kind: kind, Name: service, Path: account}, nil
 	case "infisical":
@@ -124,7 +124,7 @@ func (r *Resolver) Set(ctx context.Context, ref, value string) error {
 	case "keychain":
 		encoded := written + base64.StdEncoding.EncodeToString([]byte(value))
 		// Interactive mode reads the command from standard input, so the value never shows in the list of processes.
-		line := fmt.Sprintf("add-generic-password -U -s %q -a %q -l %q -w %q\n", parsed.Name, parsed.Path, "Munito Broker", encoded)
+		line := fmt.Sprintf("add-generic-password -U -s %q -a %q -l %q -w %q\n", parsed.Name, parsed.Path, "Munikey", encoded)
 		if _, err := r.Keychain(ctx, line, "-i"); err != nil {
 			return fmt.Errorf("%s: %w", ref, err)
 		}
@@ -136,7 +136,7 @@ func (r *Resolver) Set(ctx context.Context, ref, value string) error {
 		}
 		return os.WriteFile(file, []byte(value), 0o600)
 	}
-	return fmt.Errorf("%s: the broker can write only to keychain: and file: references", ref)
+	return fmt.Errorf("%s: Munikey can write only to keychain: and file: references", ref)
 }
 
 func (r *Resolver) keychainGet(ctx context.Context, ref Ref) (string, error) {

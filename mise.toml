@@ -76,14 +76,14 @@ run = """
 set -e
 V=${VERSION:-dev}
 mkdir -p dist
-go build -trimpath -ldflags "-s -w -X main.version=$V" -o dist/munito-broker ./cmd/munito-broker
+go build -trimpath -ldflags "-s -w -X main.version=$V" -o dist/munikey ./cmd/munikey
 for a in amd64 arm64; do
   GOOS=linux GOARCH=$a CGO_ENABLED=0 go build -trimpath \
-    -ldflags "-s -w -X github.com/munitoai/broker/internal/client.Version=$V" \
-    -o dist/munito-broker-client-linux-$a ./cmd/munito-broker-client
+    -ldflags "-s -w -X github.com/munitoai/munikey/internal/client.Version=$V" \
+    -o dist/munikey-client-linux-$a ./cmd/munikey-client
 done
 """
 
 [tasks."build:app"]
-description = "Munito Broker.app, universal and signed, into dist/. SIGN_IDENTITY names a Developer ID."
+description = "Munikey.app, universal and signed, into dist/. SIGN_IDENTITY names a Developer ID."
 run = "scripts/build-app.sh"

@@ -1,9 +1,9 @@
 import AppKit
-import BrokerKit
+import MunikeyKit
 import Observation
 import os
 
-private let log = Logger(subsystem: "ai.munito.broker", category: "broker")
+private let log = Logger(subsystem: "ai.munito.munikey", category: "broker")
 
 /// The state of the app: the broker's grants and profiles, and the questions that wait for the person.
 @MainActor @Observable

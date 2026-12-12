@@ -17,10 +17,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/munitoai/broker/internal/channel"
-	"github.com/munitoai/broker/internal/config"
-	"github.com/munitoai/broker/internal/mcp"
-	"github.com/munitoai/broker/internal/wire"
+	"github.com/munitoai/munikey/internal/channel"
+	"github.com/munitoai/munikey/internal/config"
+	"github.com/munitoai/munikey/internal/mcp"
+	"github.com/munitoai/munikey/internal/wire"
 )
 
 // attachment is a grant in one sandbox: its keys, its socket here, and the SSH tunnel to its socket there.
@@ -116,14 +116,14 @@ func (a *attachment) serve() error {
 // The first step in the sandbox: write the grant file, remove a stale socket, and say what the sandbox has.
 const prepareScript = `set -e
 umask 077
-D="$HOME/.munito-broker"
+D="$HOME/.munikey"
 mkdir -p "$D/bin"
-rm -f "$D/broker.sock" "$D/lease.json"
+rm -f "$D/munikey.sock" "$D/lease.json"
 printf '%%s' '%s' | base64 -d > "$D/grant.json.tmp"
 mv "$D/grant.json.tmp" "$D/grant.json"
 C=""
-if [ -x "$D/bin/munito-broker-client" ]; then C="$D/bin/munito-broker-client"
-elif command -v munito-broker-client >/dev/null 2>&1; then C="$(command -v munito-broker-client)"; fi
+if [ -x "$D/bin/munikey-client" ]; then C="$D/bin/munikey-client"
+elif command -v munikey-client >/dev/null 2>&1; then C="$(command -v munikey-client)"; fi
 echo "home=$HOME"
 echo "arch=$(uname -m)"
 echo "client=$C"
@@ -158,7 +158,7 @@ func (a *attachment) prepare(ctx context.Context) error {
 	}
 	if g.profile.Linear != nil {
 		// A new session keeps the server alive after the SSH session that started it ends.
-		setup = append(setup, fmt.Sprintf(`L="$HOME/.munito-broker/mcp.log"; if command -v setsid >/dev/null 2>&1; `+
+		setup = append(setup, fmt.Sprintf(`L="$HOME/.munikey/mcp.log"; if command -v setsid >/dev/null 2>&1; `+
 			`then setsid %[1]s mcp serve </dev/null >"$L" 2>&1 & else nohup %[1]s mcp serve </dev/null >"$L" 2>&1 & fi`,
 			shellQuote(client)))
 	}
@@ -174,7 +174,7 @@ func (a *attachment) prepare(ctx context.Context) error {
 func (a *attachment) upload(ctx context.Context, machine string) (string, error) {
 	arch := map[string]string{"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}[machine]
 	if arch == "" {
-		return "", fmt.Errorf("the sandbox runs on %q, and the broker has no client for it", machine)
+		return "", fmt.Errorf("the sandbox runs on %q, and Munikey has no client for it", machine)
 	}
 	binary, err := a.d.ClientBinary(a.grant.cfg, arch)
 	if err != nil {
@@ -184,11 +184,11 @@ func (a *attachment) upload(ctx context.Context, machine string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	command := `D="$HOME/.munito-broker/bin" && mkdir -p "$D" && cat > "$D/.client.tmp" && chmod 755 "$D/.client.tmp" && mv "$D/.client.tmp" "$D/munito-broker-client"`
+	command := `D="$HOME/.munikey/bin" && mkdir -p "$D" && cat > "$D/.client.tmp" && chmod 755 "$D/.client.tmp" && mv "$D/.client.tmp" "$D/munikey-client"`
 	if _, err := a.d.Remote.Run(ctx, a.Target, command, bytes.NewReader(data)); err != nil {
 		return "", fmt.Errorf("copy the client into the sandbox: %w", err)
 	}
-	return a.home + "/.munito-broker/bin/munito-broker-client", nil
+	return a.home + "/.munikey/bin/munikey-client", nil
 }
 
 // keepTunnel runs the SSH tunnel, and starts it again after a pause when it ends, until the attachment stops.
@@ -199,7 +199,7 @@ func (a *attachment) keepTunnel(ctx context.Context) {
 	for first := true; ctx.Err() == nil; first = false {
 		if !first {
 			// A killed tunnel can leave its socket behind, and a server may refuse to bind over it.
-			_, _ = a.d.Remote.Run(ctx, a.Target, `rm -f "$HOME/.munito-broker/broker.sock"`, nil)
+			_, _ = a.d.Remote.Run(ctx, a.Target, `rm -f "$HOME/.munikey/munikey.sock"`, nil)
 		}
 		a.setStatus("connecting")
 		started := time.Now()
@@ -240,7 +240,7 @@ func (a *attachment) stop(clean bool) {
 	if clean {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		_, _ = a.d.Remote.Run(ctx, a.Target, `D="$HOME/.munito-broker"; rm -f "$D/grant.json" "$D/lease.json" "$D/broker.sock"`, nil)
+		_, _ = a.d.Remote.Run(ctx, a.Target, `D="$HOME/.munikey"; rm -f "$D/grant.json" "$D/lease.json" "$D/munikey.sock"`, nil)
 	}
 }
 
@@ -305,7 +305,7 @@ func (a *attachment) handler() http.Handler {
 		e.Outcome = "failed"
 		record(e)
 		log.Printf("grant %s: %s: %v", g.ID, e.Service, err)
-		writeError(w, http.StatusBadGateway, fmt.Errorf("the broker could not get the %s credential; see its log", e.Service))
+		writeError(w, http.StatusBadGateway, fmt.Errorf("Munikey could not get the %s credential; see its log", e.Service))
 	}
 	mux.HandleFunc("GET /v1/grant", func(w http.ResponseWriter, r *http.Request) {
 		if live(w) {
@@ -364,7 +364,7 @@ func (a *attachment) handler() http.Handler {
 	return mux
 }
 
-// FindClientBinary finds the sandbox client: in the file, or beside the broker as munito-broker-client-linux-<arch>.
+// FindClientBinary finds the sandbox client: in the file, or beside the broker as munikey-client-linux-<arch>.
 func FindClientBinary(cfg *config.Config, arch string) (string, error) {
 	if cfg != nil {
 		if path := map[string]string{"amd64": cfg.Client.LinuxAmd64, "arm64": cfg.Client.LinuxArm64}[arch]; path != "" {
@@ -373,11 +373,11 @@ func FindClientBinary(cfg *config.Config, arch string) (string, error) {
 	}
 	exe, err := os.Executable()
 	if err == nil {
-		candidate := filepath.Join(filepath.Dir(exe), "munito-broker-client-linux-"+arch)
+		candidate := filepath.Join(filepath.Dir(exe), "munikey-client-linux-"+arch)
 		if _, err := os.Stat(candidate); err == nil {
 			return candidate, nil
 		}
 	}
-	return "", fmt.Errorf("the sandbox has no client, and the broker has none for linux/%s: "+
-		"put munito-broker-client-linux-%s beside the broker, or set [client] linux_%s in the file", arch, arch, arch)
+	return "", fmt.Errorf("the sandbox has no client, and Munikey has none for linux/%s: "+
+		"put munikey-client-linux-%s beside munikey, or set [client] linux_%s in the file", arch, arch, arch)
 }

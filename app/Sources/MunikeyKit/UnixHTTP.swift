@@ -63,14 +63,14 @@ public struct UnixHTTPClient: Sendable {
                     continuation.finish(throwing: box.cancelled ? CancellationError() : error)
                 }
             }
-            thread.name = "Munito Broker events"
+            thread.name = "Munikey events"
             continuation.onTermination = { _ in box.cancel() }
             thread.start()
         }
     }
 
     static func request(method: String, path: String, body: Data?, accept: String = "application/json") -> Data {
-        var head = "\(method) \(path) HTTP/1.1\r\nHost: broker\r\nAccept: \(accept)\r\nConnection: close\r\n"
+        var head = "\(method) \(path) HTTP/1.1\r\nHost: munikey\r\nAccept: \(accept)\r\nConnection: close\r\n"
         if let body {
             head += "Content-Type: application/json\r\nContent-Length: \(body.count)\r\n"
         } else if method == "POST" || method == "PUT" {

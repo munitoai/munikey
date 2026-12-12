@@ -6,22 +6,22 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/munitoai/broker/internal/channel"
-	"github.com/munitoai/broker/internal/mcp"
+	"github.com/munitoai/munikey/internal/channel"
+	"github.com/munitoai/munikey/internal/mcp"
 )
 
 const (
 	Version = 1
 
 	// Dir is the folder of the client in the home of the sandbox user.
-	Dir        = ".munito-broker"
-	SocketName = "broker.sock"
+	Dir        = ".munikey"
+	SocketName = "munikey.sock"
 	GrantName  = "grant.json"
 	LeaseName  = "lease.json"
-	ClientName = "munito-broker-client"
+	ClientName = "munikey-client"
 
 	// ClientHeader carries the version of the sandbox client on each request.
-	ClientHeader = "Munito-Broker-Client"
+	ClientHeader = "Munikey-Client"
 	// MCPAddress is where the client serves MCP to the agents of the sandbox.
 	MCPAddress = "127.0.0.1:8719"
 )
@@ -81,9 +81,9 @@ type Problem struct {
 	Error string `json:"error"`
 }
 
-// ClientDir is the folder of the client: $MUNITO_BROKER_DIR, or ~/.munito-broker.
+// ClientDir is the folder of the client: $MUNIKEY_DIR, or ~/.munikey.
 func ClientDir() string {
-	if dir := os.Getenv("MUNITO_BROKER_DIR"); dir != "" {
+	if dir := os.Getenv("MUNIKEY_DIR"); dir != "" {
 		return dir
 	}
 	home, _ := os.UserHomeDir()

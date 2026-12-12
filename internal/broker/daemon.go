@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/munitoai/broker/internal/config"
+	"github.com/munitoai/munikey/internal/config"
 )
 
 // AllTargets is the target of a grant for all sandboxes.
@@ -74,7 +74,7 @@ func (d *Daemon) Serve(ctx context.Context) error {
 	sock := ControlSocket(d.Home)
 	if conn, err := net.Dial("unix", sock); err == nil {
 		_ = conn.Close()
-		return errors.New("a broker already runs for this account")
+		return errors.New("Munikey already runs for this account")
 	}
 	_ = os.Remove(sock)
 	listener, err := net.Listen("unix", sock)
@@ -92,7 +92,7 @@ func (d *Daemon) Serve(ctx context.Context) error {
 		_ = server.Shutdown(shutdown)
 	}()
 	err = server.Serve(listener)
-	d.endAll("the broker stopped")
+	d.endAll("the Munikey service stopped")
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
@@ -166,7 +166,7 @@ func (d *Daemon) controlHandler() http.Handler {
 			return
 		}
 		if d.Hub == nil {
-			writeError(w, http.StatusNotFound, errors.New("this broker takes no answers from an app"))
+			writeError(w, http.StatusNotFound, errors.New("this service takes no answers from an app"))
 			return
 		}
 		if err := d.Hub.Answer(r.PathValue("id"), answer.Approved); err != nil {
@@ -317,7 +317,7 @@ func (d *Daemon) AttachAll(ctx context.Context, req AttachRequest) (GrantView, e
 	}
 	d.mu.Unlock()
 	if found == nil {
-		return GrantView{}, errors.New("no open grant covers all sandboxes: start one with `munito-broker grant start --all`")
+		return GrantView{}, errors.New("no open grant covers all sandboxes: start one with `munikey grant start --all`")
 	}
 	if err := d.attach(ctx, found, req.Target); err != nil {
 		return GrantView{}, err
@@ -407,7 +407,7 @@ func (d *Daemon) Profiles() ([]ProfileView, error) {
 func (d *Daemon) events(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if d.Hub == nil || !ok {
-		writeError(w, http.StatusNotFound, errors.New("this broker streams no events"))
+		writeError(w, http.StatusNotFound, errors.New("this service streams no events"))
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")

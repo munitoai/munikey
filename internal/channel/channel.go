@@ -17,7 +17,7 @@ import (
 )
 
 // ServerName is the name in the broker's certificate.
-const ServerName = "munito-broker"
+const ServerName = "munikey"
 
 // Keys are the PEM certificates and keys of one attachment.
 type Keys struct {
@@ -33,7 +33,7 @@ func NewKeys(id string, notAfter time.Time) (Keys, error) {
 	if err != nil {
 		return Keys{}, err
 	}
-	clientCert, clientKey, err := selfSigned("munito-broker-client", id, notAfter, x509.ExtKeyUsageClientAuth)
+	clientCert, clientKey, err := selfSigned("munikey-client", id, notAfter, x509.ExtKeyUsageClientAuth)
 	if err != nil {
 		return Keys{}, err
 	}
