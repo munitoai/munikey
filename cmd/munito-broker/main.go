@@ -102,11 +102,15 @@ func serve(ctx context.Context) error {
 	if err := os.MkdirAll(h, 0o700); err != nil {
 		return err
 	}
+	// With the app open, the hub sends each question to it, for Touch ID. Without it, a dialog asks.
+	hub := &broker.Hub{Fallback: broker.Dialog{}}
 	d := &broker.Daemon{
 		Home:       h,
 		ConfigPath: config.DefaultPath(),
 		Remote:     broker.SSH{},
-		Approver:   broker.Dialog{},
+		Approver:   hub,
+		Hub:        hub,
+		Version:    version,
 		Audit:      broker.NewAudit(filepath.Join(h, "audit.jsonl")),
 	}
 	fmt.Fprintf(os.Stderr, "munito-broker %s serves %s\n", version, broker.ControlSocket(h))
@@ -218,7 +222,13 @@ func grantCommand(ctx context.Context, args []string) error {
 			return errors.New("name a profile with --profile")
 		}
 		req := broker.StartRequest{Profile: *profile, Target: *target, All: *all, For: *length}
-		if terminal() {
+		var status broker.StatusView
+		if err := call(ctx, http.MethodGet, "/v1/status", nil, &status); err != nil {
+			return err
+		}
+		if status.App {
+			fmt.Println("Approve the grant in the Munito Broker app.")
+		} else if terminal() {
 			ok, err := askInTerminal(req)
 			if err != nil {
 				return err

@@ -1,0 +1,62 @@
+name: Release
+
+# Builds the app and the binaries, and attests where they came from. A person starts this, or a version tag does.
+# It publishes nothing: the result is the files of the run and their attestations. The app has an ad-hoc signature
+# until the project has the certificate of a publisher.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      # Only to sign the provenance attestations, with the identity of this workflow.
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No cache here: a release builds from clean inputs.
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          cache: false
+      - run: mise run check
+      - name: Build
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then export VERSION="${REF_NAME#v}"; fi
+          mise run build:app
+          mkdir -p dist/cli
+          for target in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do
+            os=${target%/*} arch=${target#*/}
+            GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" \
+              -o "dist/cli/munito-broker-$os-$arch" ./cmd/munito-broker
+          done
+          cp "dist/Munito Broker.app/Contents/Resources/bin/munito-broker-client-linux-"* dist/cli/
+          (cd dist/cli && shasum -a 256 -- * > SHA256SUMS)
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/Munito-Broker-*.zip
+            dist/cli/munito-broker-*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: munito-broker
+          path: |
+            dist/Munito-Broker-*.zip
+            dist/cli/
+          if-no-files-found: error

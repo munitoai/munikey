@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"bufio"
 	"encoding/json"
 	"os"
 	"sync"
@@ -46,4 +47,34 @@ func (a *Audit) Record(e Event) {
 	}
 	defer f.Close()
 	_, _ = f.Write(append(line, '\n'))
+}
+
+// Tail returns the last n events, the newest last.
+func (a *Audit) Tail(n int) []Event {
+	events := []Event{}
+	if a == nil {
+		return events
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	f, err := os.Open(a.file)
+	if err != nil {
+		return events
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 64<<10), 1<<20)
+	for scanner.Scan() {
+		var e Event
+		if json.Unmarshal(scanner.Bytes(), &e) == nil {
+			events = append(events, e)
+			if len(events) > 2*n {
+				events = append([]Event{}, events[len(events)-n:]...)
+			}
+		}
+	}
+	if len(events) > n {
+		events = events[len(events)-n:]
+	}
+	return events
 }

@@ -1,26 +1,57 @@
 name: CI
 
+# `mise run check` is the same command that a laptop runs, so a check cannot pass in one place and fail in the other.
 on:
+  pull_request:
   push:
     branches: [main]
-  pull_request:
+  workflow_dispatch:
 
+# Read the tree and nothing else, so a compromised action gets no write.
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  # NAMED `check` BECAUSE THE RULESET OF THE ORGANIZATION REQUIRES THAT NAME. A check that never reports never passes.
+  check:
+    name: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version-file: go.mod
-      - run: go vet ./...
-      - run: go test -race -count=1 ./...
-      - name: Build each target
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          cache: true
+      - run: mise run check
+
+  app:
+    name: app (macOS)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          cache: true
+      - run: mise run check:swift
+      - run: mise run build:app
+      - name: Start the broker that the app carries, and check that it answers
         run: |
-          for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64; do
-            GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build -o /dev/null ./cmd/munito-broker
-            GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build -o /dev/null ./cmd/munito-broker-client
+          app="dist/Munito Broker.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          export MUNITO_BROKER_HOME="$RUNNER_TEMP/broker"
+          "$app/Contents/Resources/bin/munito-broker" serve &
+          for _ in $(seq 1 50); do
+            curl -sf --unix-socket "$MUNITO_BROKER_HOME/control.sock" http://broker/v1/health && break
+            sleep 0.2
           done
+          curl -sf --unix-socket "$MUNITO_BROKER_HOME/control.sock" http://broker/v1/status
+          kill %1

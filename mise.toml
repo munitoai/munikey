@@ -1,12 +1,77 @@
+# Tool versions and commands of this repository. `mise install` is the whole setup.
+#
+# `.pre-commit-config.yaml` decides WHEN each check runs, and these tasks decide HOW, so prek needs nothing on PATH
+# but mise, and each check also runs alone: `mise run check:go-test`.
+#
+#   mise run check          every check over the whole tree: what CI runs
+#   mise run check:staged   only the checks that the staged files touch: what `git commit` runs
+#
+# Each tool is pinned. A release must be at least seven days old, as the cooldown of Dependabot requires, except a
+# patch release of the Go toolchain: it often fixes a vulnerability, and the checksum database of Go verifies it.
+
 [tools]
 go = "1.27.5"
+prek = "0.6.0"
+gitleaks = "8.30.1"
+actionlint = "1.7.12"
+zizmor = "1.33.1"
+shellcheck = "0.11.0"  # actionlint checks the scripts of each workflow with it
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
 
-[tasks.test]
-description = "Run every test with the race detector."
+[env]
+# A build never edits go.mod or go.sum on its own.
+GOFLAGS = "-mod=readonly"
+
+[tasks.setup]
+description = "Install the git hook. Once for each clone."
+run = "prek install"
+
+[tasks.check]
+description = "Every check over the whole tree. What CI runs."
+run = "prek run --all-files --show-diff-on-failure"
+
+[tasks."check:staged"]
+description = "Only the checks that the staged files touch. What `git commit` runs."
+run = "prek run --show-diff-on-failure"
+
+[tasks."check:go-fmt"]
+description = "Each Go file is formatted."
+run = 'test -z "$(gofmt -l cmd internal)" || { gofmt -l cmd internal; echo "Run: gofmt -w cmd internal" >&2; exit 1; }'
+
+[tasks."check:go-vet"]
+description = "go vet finds nothing."
+run = "go vet ./..."
+
+[tasks."check:go-test"]
+description = "Every Go test passes with the race detector."
 run = "go test -race -count=1 ./..."
 
+[tasks."check:go-mod"]
+description = "go.mod and go.sum are tidy, and each module matches its checksum."
+run = ["go mod tidy -diff", "go mod verify"]
+
+[tasks."check:go-vuln"]
+description = "No known vulnerability reaches the code, in its modules or in the standard library."
+run = "govulncheck ./..."
+
+[tasks."check:swift"]
+description = "Every test of the app library passes. Only on macOS: the app needs its SDK."
+run = 'if [ "$(uname)" = Darwin ]; then swift test --package-path app; else echo "The app checks run on macOS only."; fi'
+
+[tasks."check:secrets"]
+description = "No secret is in the tree."
+run = "gitleaks dir . --config .gitleaks.toml --no-banner --redact"
+
+[tasks."check:workflows"]
+description = "Each workflow is valid, and has none of the weaknesses that zizmor finds."
+run = ["actionlint", "zizmor --offline --no-progress .github/workflows"]
+
+[tasks.test]
+description = "Every test: Go, and the app on macOS."
+depends = ["check:go-test", "check:swift"]
+
 [tasks.build]
-description = "Build the broker for this machine and the sandbox client for Linux, into dist/."
+description = "The broker for this machine and the sandbox clients for Linux, into dist/."
 run = """
 set -e
 V=${VERSION:-dev}
@@ -18,3 +83,7 @@ for a in amd64 arm64; do
     -o dist/munito-broker-client-linux-$a ./cmd/munito-broker-client
 done
 """
+
+[tasks."build:app"]
+description = "Munito Broker.app, universal and signed, into dist/. SIGN_IDENTITY names a Developer ID."
+run = "scripts/build-app.sh"

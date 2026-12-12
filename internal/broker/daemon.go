@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,8 +31,11 @@ type Daemon struct {
 	ConfigPath string
 	Remote     Remote
 	Approver   Approver
-	Audit      *Audit
-	Services   *Services
+	// Hub, when set, streams events to the app and takes its answers. It is also the Approver then.
+	Hub      *Hub
+	Version  string
+	Audit    *Audit
+	Services *Services
 	// ClientBinary returns the sandbox client for a Linux architecture, amd64 or arm64.
 	ClientBinary func(cfg *config.Config, arch string) (string, error)
 	Now          func() time.Time
@@ -135,6 +139,42 @@ func (d *Daemon) controlHandler() http.Handler {
 	mux.HandleFunc("GET /v1/grants", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, d.List())
 	})
+	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, d.Status())
+	})
+	mux.HandleFunc("GET /v1/profiles", func(w http.ResponseWriter, r *http.Request) {
+		profiles, err := d.Profiles()
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, profiles)
+	})
+	mux.HandleFunc("GET /v1/audit", func(w http.ResponseWriter, r *http.Request) {
+		n, err := strconv.Atoi(r.URL.Query().Get("n"))
+		if err != nil || n <= 0 {
+			n = 200
+		}
+		writeJSON(w, http.StatusOK, d.Audit.Tail(min(n, 5000)))
+	})
+	mux.HandleFunc("GET /v1/events", d.events)
+	mux.HandleFunc("POST /v1/approvals/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var answer struct {
+			Approved bool `json:"approved"`
+		}
+		if !readJSON(w, r, &answer) {
+			return
+		}
+		if d.Hub == nil {
+			writeError(w, http.StatusNotFound, errors.New("this broker takes no answers from an app"))
+			return
+		}
+		if err := d.Hub.Answer(r.PathValue("id"), answer.Approved); err != nil {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("POST /v1/grants", func(w http.ResponseWriter, r *http.Request) {
 		var req StartRequest
 		if !readJSON(w, r, &req) {
@@ -208,7 +248,7 @@ func (d *Daemon) Start(ctx context.Context, req StartRequest) (GrantView, error)
 		target = AllTargets
 	}
 	if !req.Approved {
-		ok, err := d.Approver.Approve(ctx, StartQuestion(profile, target, length))
+		ok, err := d.Approver.Approve(ctx, GrantApproval(profile, target, length))
 		if err != nil {
 			return GrantView{}, err
 		}
@@ -226,7 +266,8 @@ func (d *Daemon) Start(ctx context.Context, req StartRequest) (GrantView, error)
 	d.grants[g.ID] = g
 	d.mu.Unlock()
 	g.timer = time.AfterFunc(length, func() { d.end(g, "the grant reached its end") })
-	d.Audit.Record(Event{Event: "grant", Grant: g.ID, Profile: g.Profile, Target: target, Detail: length.String(), Outcome: "started"})
+	d.Audit.Record(Event{Event: "grant", Grant: g.ID, Profile: g.Profile, Target: target, Detail: Short(length), Outcome: "started"})
+	d.Hub.Publish(HubEvent{Type: EventGrants})
 	if !req.All {
 		if err := d.attach(ctx, g, req.Target); err != nil {
 			d.end(g, "its first attachment failed")
@@ -240,9 +281,21 @@ func (d *Daemon) Start(ctx context.Context, req StartRequest) (GrantView, error)
 func StartQuestion(p *config.Profile, target string, length time.Duration) string {
 	if target == AllTargets {
 		return fmt.Sprintf("Give the profile %q to ALL sandboxes for %s?\n\nEach sandbox that you attach gets these rights "+
-			"with no prompt:\n%s", p.Name, length, p.Summary())
+			"with no prompt:\n%s", p.Name, Short(length), p.Summary())
 	}
-	return fmt.Sprintf("Give the profile %q to %s for %s?\n\n%s", p.Name, target, length, p.Summary())
+	return fmt.Sprintf("Give the profile %q to %s for %s?\n\n%s", p.Name, target, Short(length), p.Summary())
+}
+
+// Short writes a length as a person reads it: "8h", "1h30m" or "45s", not "8h0m0s".
+func Short(d time.Duration) string {
+	s := d.Round(time.Second).String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }
 
 // AttachAll attaches an open grant for all sandboxes to one more sandbox, with no prompt.
@@ -302,9 +355,93 @@ func (d *Daemon) Detach(target string) int {
 		if a := g.removeAttachment(target); a != nil {
 			a.stop(true)
 			d.Audit.Record(Event{Event: "detach", Grant: g.ID, Profile: g.Profile, Target: target})
+			d.Hub.Publish(HubEvent{Type: EventGrants})
 		}
 	}
 	return len(hits)
+}
+
+// StatusView says how the broker runs.
+type StatusView struct {
+	Version     string `json:"version"`
+	Home        string `json:"home"`
+	ConfigPath  string `json:"config_path"`
+	ConfigError string `json:"config_error,omitempty"`
+	// App says that an app answers the approval questions now.
+	App bool `json:"app"`
+}
+
+func (d *Daemon) Status() StatusView {
+	view := StatusView{Version: d.Version, Home: d.Home, ConfigPath: d.ConfigPath, App: d.Hub != nil && d.Hub.Listening()}
+	if _, err := config.Load(d.ConfigPath); err != nil {
+		view.ConfigError = err.Error()
+	}
+	return view
+}
+
+// ProfileView is what the app shows of a profile.
+type ProfileView struct {
+	Name           string               `json:"name"`
+	MaxSeconds     int64                `json:"max_seconds"`
+	DefaultSeconds int64                `json:"default_seconds"`
+	Summary        string               `json:"summary"`
+	Services       []config.ServiceView `json:"services"`
+}
+
+// Profiles reads the file again, so the app shows each edit.
+func (d *Daemon) Profiles() ([]ProfileView, error) {
+	cfg, err := config.Load(d.ConfigPath)
+	if err != nil {
+		return nil, err
+	}
+	views := []ProfileView{}
+	for _, name := range cfg.ProfileNames() {
+		p := cfg.Profiles[name]
+		views = append(views, ProfileView{Name: name, MaxSeconds: int64(p.MaxGrant.Seconds()),
+			DefaultSeconds: int64(min(config.DefaultGrant, p.MaxGrant.Duration).Seconds()), Summary: p.Summary(), Services: p.Services()})
+	}
+	return views, nil
+}
+
+// events streams the hub's events to the app, as server-sent events.
+func (d *Daemon) events(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if d.Hub == nil || !ok {
+		writeError(w, http.StatusNotFound, errors.New("this broker streams no events"))
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	stream, stop := d.Hub.Subscribe()
+	defer stop()
+	send := func(e HubEvent) bool {
+		data, _ := json.Marshal(e)
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+	if !send(HubEvent{Type: EventGrants}) {
+		return
+	}
+	keepAlive := time.NewTicker(20 * time.Second)
+	defer keepAlive.Stop()
+	for {
+		select {
+		case e, open := <-stream:
+			if !open || !send(e) {
+				return
+			}
+		case <-keepAlive.C:
+			if _, err := fmt.Fprint(w, ": keep-alive\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		case <-r.Context().Done():
+			return
+		}
+	}
 }
 
 // List shows the open grants.
@@ -347,6 +484,7 @@ func (d *Daemon) end(g *grant, why string) {
 		detail += "; some leases could not be revoked: " + errors.Join(errs...).Error()
 	}
 	d.Audit.Record(Event{Event: "grant", Grant: g.ID, Profile: g.Profile, Target: g.Target, Detail: detail, Outcome: "ended"})
+	d.Hub.Publish(HubEvent{Type: EventGrants})
 }
 
 func (d *Daemon) endAll(why string) {

@@ -48,8 +48,12 @@ func (a *attachment) status() string {
 
 func (a *attachment) setStatus(s string) {
 	a.mu.Lock()
+	changed := a.state != s
 	a.state = s
 	a.mu.Unlock()
+	if changed {
+		a.d.Hub.Publish(HubEvent{Type: EventGrants})
+	}
 }
 
 // attach prepares the sandbox, serves the attachment's socket, and keeps the tunnel up until the grant ends.
@@ -86,6 +90,7 @@ func (d *Daemon) attach(ctx context.Context, g *grant, target string) error {
 	a.cancel = cancel
 	go a.keepTunnel(loop)
 	d.Audit.Record(Event{Event: "attach", Grant: g.ID, Profile: g.Profile, Target: target, Outcome: "attached"})
+	d.Hub.Publish(HubEvent{Type: EventGrants})
 	return nil
 }
 
@@ -342,7 +347,8 @@ func (a *attachment) handler() http.Handler {
 		}, linearFilter(l))
 		if err == nil {
 			proxy.Ask = func(ctx context.Context, tool string) bool {
-				ok, err := d.Approver.Approve(ctx, fmt.Sprintf("Allow the agent in %s to call the Linear tool %s?", a.Target, tool))
+				ok, err := d.Approver.Approve(ctx, Approval{Kind: KindTool, Profile: g.Profile, Target: a.Target,
+					Service: "linear", Tool: tool, Message: fmt.Sprintf("Allow the agent in %s to call the Linear tool %s?", a.Target, tool)})
 				return err == nil && ok
 			}
 			proxy.Record = func(tool string, decision mcp.Decision) {

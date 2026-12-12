@@ -1,0 +1,63 @@
+# The checks. One hook is one rule, and it calls a mise task that says how to check it.
+#
+# Each hook is local on purpose: a hook from another repository is code that runs on each commit, and this
+# repository runs none of it.
+
+repos:
+  - repo: local
+    hooks:
+      - id: go-fmt
+        name: Go files are formatted
+        entry: mise run check:go-fmt
+        language: system
+        files: \.go$
+        pass_filenames: false
+
+      - id: go-vet
+        name: go vet finds nothing
+        entry: mise run check:go-vet
+        language: system
+        files: (\.go|go\.mod|go\.sum)$
+        pass_filenames: false
+
+      - id: go-test
+        name: Go tests pass
+        entry: mise run check:go-test
+        language: system
+        files: (\.go|go\.mod|go\.sum)$
+        pass_filenames: false
+
+      - id: go-mod
+        name: go.mod and go.sum are tidy and verified
+        entry: mise run check:go-mod
+        language: system
+        files: (\.go|go\.mod|go\.sum)$
+        pass_filenames: false
+
+      - id: go-vuln
+        name: no known vulnerability reaches the code
+        entry: mise run check:go-vuln
+        language: system
+        files: (\.go|go\.mod|go\.sum|mise\.toml)$
+        pass_filenames: false
+
+      - id: swift
+        name: the tests of the app pass
+        entry: mise run check:swift
+        language: system
+        files: ^app/
+        pass_filenames: false
+
+      - id: workflows
+        name: workflows are valid and safe
+        entry: mise run check:workflows
+        language: system
+        files: ^\.github/
+        pass_filenames: false
+
+      - id: secrets
+        name: no secret is in the tree
+        entry: mise run check:secrets
+        language: system
+        always_run: true
+        pass_filenames: false

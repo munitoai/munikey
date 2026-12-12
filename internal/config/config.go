@@ -278,6 +278,55 @@ func (g *GitHub) RepositoryNames() []string {
 	return names
 }
 
+// ServiceView describes what a profile gives for one service, for the approval panel and the app.
+type ServiceView struct {
+	Kind   string   `json:"kind"`
+	Title  string   `json:"title"`
+	Detail string   `json:"detail,omitempty"`
+	Rights []string `json:"rights,omitempty"`
+	Away   string   `json:"away,omitempty"`
+	// Weak marks a static credential: a copy keeps all its rights until its owner changes it.
+	Weak bool `json:"weak,omitempty"`
+}
+
+// Services lists what the profile gives, one entry for each service.
+func (p *Profile) Services() []ServiceView {
+	var views []ServiceView
+	if g := p.GitHub; g != nil {
+		view := ServiceView{Kind: "github", Title: "GitHub", Away: g.Away}
+		if g.Token != "" {
+			view.Detail, view.Rights, view.Weak = "A static token", []string{"all the rights of the token"}, true
+		} else {
+			view.Detail = strings.Join(g.Repositories, ", ")
+			for name, level := range g.Permissions {
+				view.Rights = append(view.Rights, strings.ReplaceAll(name, "_", " ")+": "+level)
+			}
+			sort.Strings(view.Rights)
+		}
+		views = append(views, view)
+	}
+	if l := p.Linear; l != nil {
+		view := ServiceView{Kind: "linear", Title: "Linear", Detail: "as the " + l.Actor, Rights: append([]string{}, l.Scopes...), Away: l.Away}
+		if len(l.DenyTools) > 0 {
+			view.Rights = append(view.Rights, "no tools "+strings.Join(l.DenyTools, ", "))
+		}
+		if len(l.AskTools) > 0 {
+			view.Rights = append(view.Rights, "asks before "+strings.Join(l.AskTools, ", "))
+		}
+		views = append(views, view)
+	}
+	if len(p.Secrets) > 0 {
+		names := make([]string, 0, len(p.Secrets))
+		for name := range p.Secrets {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		views = append(views, ServiceView{Kind: "secrets", Title: "Secrets", Detail: strings.Join(names, ", "),
+			Rights: []string{"one command at a time"}, Weak: true})
+	}
+	return views
+}
+
 // Summary says in one line what the profile gives, for the approval prompt.
 func (p *Profile) Summary() string {
 	var parts []string
