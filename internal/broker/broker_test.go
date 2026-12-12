@@ -123,10 +123,10 @@ type answers struct {
 	seen []string
 }
 
-func (a *answers) Approve(_ context.Context, message string) (bool, error) {
+func (a *answers) Approve(_ context.Context, question Approval) (bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.seen = append(a.seen, message)
+	a.seen = append(a.seen, question.Message)
 	return a.yes, nil
 }
 

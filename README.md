@@ -50,18 +50,31 @@ Each service in a profile has an away mode:
 When a grant ends early, the broker revokes each lease that it gave, where the service can revoke it. A static secret
 is never a lease.
 
+## The app
+
+Munito Broker for macOS lives in the menu bar. It shows each open grant with its sandboxes and its time left, and it
+revokes a grant in one click. When the broker needs your approval, a panel shows the profile, the sandbox, the length
+and each right, and you approve it with Touch ID. Settings show the profiles, the activity, and whether the app opens
+at login.
+
+The app carries the broker and the sandbox clients, and it starts the broker when none runs. The command line uses the
+same broker, so a grant that a terminal starts is approved in the app.
+
 ## Install
 
 The first release is not published yet. Build from source with [mise](https://mise.jdx.dev):
 
 ```bash
 mise install
+mise run build:app  # dist/Munito Broker.app: the app, the broker and the sandbox clients
 mise run build      # dist/munito-broker, and the sandbox clients for Linux on amd64 and arm64
-mise run test
 ```
 
-Keep the two sandbox clients beside `munito-broker`. When a sandbox has no client, the broker copies the one for its
-architecture into `~/.munito-broker/bin`.
+The app has an ad-hoc signature, so it runs on the Mac that built it. A Developer ID signature needs
+`SIGN_IDENTITY`. Settings copy the command that puts the broker of the app on your `PATH`.
+
+Without the app, keep the two sandbox clients beside `munito-broker`. When a sandbox has no client, the broker copies
+the one for its architecture into `~/.munito-broker/bin`.
 
 ## Set up
 
@@ -101,8 +114,9 @@ munito-broker grant revoke g_abcd1234
 munito-broker audit
 ```
 
-The broker starts in the background at the first command. A command in a terminal asks you there. A command with no
-terminal, such as a step of an ADE, shows a dialog on macOS, or zenity on Linux.
+The broker starts in the background at the first command. With the app open, the app asks you, with Touch ID.
+Without it, a command in a terminal asks you there, and a command with no terminal, such as a step of an ADE, shows a
+dialog on macOS, or zenity on Linux.
 
 In the sandbox:
 
@@ -121,9 +135,19 @@ munito-broker-client status
   for destructive tools.
 - The provider of a sandbox controls the VM, and can read its memory.
 
+## Development
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to set up and check the repository, and [SECURITY.md](SECURITY.md) holds
+the security model and the rules of its supply chain.
+
+| Folder | Holds |
+|---|---|
+| `cmd/`, `internal/` | the broker, its command line, and the sandbox client, in Go |
+| `app/` | the macOS app, in SwiftUI, and `BrokerKit`, its client of the broker |
+| `scripts/` | the build of the app bundle, and its icon |
+
 ## Not built yet
 
-- The macOS app, with Touch ID approvals and a list of open grants in the menu bar.
 - Munito Gateway, the hosted mode for each service, on your own server or deployed on Munito in one step.
 - Approvals on a phone, through Munito Gateway.
 - Transports other than SSH.

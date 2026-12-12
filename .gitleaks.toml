@@ -1,0 +1,14 @@
+# gitleaks config for `mise run check:secrets`.
+#
+# No credential belongs in this repository in any form: the broker exists to keep them on the person's machine.
+# The tests make their keys when they run, so no key is in the tree.
+#
+# The allowlist covers only paths that git never sees: `gitleaks dir` does not read .gitignore, and the builds write
+# there.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Build output that git never sees"
+paths = ['''^dist/''', '''^app/\.build/''']

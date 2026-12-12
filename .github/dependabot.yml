@@ -1,0 +1,32 @@
+# Routine version updates: one grouped pull request for each ecosystem and week.
+#
+# The cooldown of seven days keeps a release out until it has been public for a week, when a hijacked release is
+# usually found and pulled. The pins in mise.toml follow the same rule. Security updates come apart from these, at
+# once, from the settings of the organization.
+version: 2
+
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    labels: ["dependencies"]
+
+  - package-ecosystem: "gomod"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      go:
+        patterns: ["*"]
+    labels: ["dependencies"]
