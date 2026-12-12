@@ -15,15 +15,15 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/munitoai/broker/internal/channel"
-	"github.com/munitoai/broker/internal/wire"
+	"github.com/munitoai/munikey/internal/channel"
+	"github.com/munitoai/munikey/internal/wire"
 )
 
 // Version is set at build time.
 var Version = "dev"
 
 // ErrAway says that the broker is not reachable now.
-var ErrAway = errors.New("the broker is not reachable: the grant may have ended, or the person's machine sleeps")
+var ErrAway = errors.New("Munikey is not reachable: the grant may have ended, or the person's machine sleeps")
 
 // Client talks to the broker of the current grant.
 type Client struct {
@@ -127,7 +127,7 @@ func (c *Client) post(ctx context.Context, path string, body, out any) error {
 		if errors.As(err, &netErr) && netErr.Op == "dial" {
 			return ErrAway
 		}
-		return fmt.Errorf("the broker: %w", err)
+		return fmt.Errorf("munikey: %w", err)
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -137,7 +137,7 @@ func (c *Client) post(ctx context.Context, path string, body, out any) error {
 		if problem.Error == "" {
 			problem.Error = http.StatusText(resp.StatusCode)
 		}
-		return fmt.Errorf("the broker refused: %s", problem.Error)
+		return fmt.Errorf("munikey refused: %s", problem.Error)
 	}
 	return json.Unmarshal(data, out)
 }

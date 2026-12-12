@@ -16,8 +16,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/munitoai/broker/internal/mcp"
-	"github.com/munitoai/broker/internal/wire"
+	"github.com/munitoai/munikey/internal/mcp"
+	"github.com/munitoai/munikey/internal/wire"
 )
 
 // GitHelper answers git's credential protocol for github.com. Only "get" gives anything. On a failure it says why
@@ -39,13 +39,13 @@ func GitHelper(ctx context.Context, dir, action string, in io.Reader, out, errOu
 	}
 	c, err := Open(dir)
 	if err != nil {
-		fmt.Fprintln(errOut, "munito-broker-client:", err)
+		fmt.Fprintln(errOut, "munikey-client:", err)
 		return nil
 	}
 	repository := strings.TrimSuffix(fields["path"], ".git")
 	token, err := c.Token(ctx, "github", repository)
 	if err != nil {
-		fmt.Fprintln(errOut, "munito-broker-client:", err)
+		fmt.Fprintln(errOut, "munikey-client:", err)
 		return nil
 	}
 	username := token.Username

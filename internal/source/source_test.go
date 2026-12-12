@@ -11,12 +11,12 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/munitoai/broker/internal/config"
+	"github.com/munitoai/munikey/internal/config"
 )
 
 func TestReferencesParse(t *testing.T) {
 	cases := map[string]Ref{
-		"keychain:gh-key":          {Kind: "keychain", Name: "gh-key", Path: "munito-broker"},
+		"keychain:gh-key":          {Kind: "keychain", Name: "gh-key", Path: "munikey"},
 		"keychain:gh-key/me":       {Kind: "keychain", Name: "gh-key", Path: "me"},
 		"infisical:TOKEN":          {Kind: "infisical", Name: "TOKEN", Path: "/"},
 		"infisical:/agents/OPENAI": {Kind: "infisical", Name: "OPENAI", Path: "/agents"},

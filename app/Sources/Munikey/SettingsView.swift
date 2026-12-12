@@ -1,4 +1,4 @@
-import BrokerKit
+import MunikeyKit
 import SwiftUI
 
 struct SettingsView: View {
@@ -22,7 +22,7 @@ private struct GeneralSettings: View {
 
     var body: some View {
         Form {
-            Section("Broker") {
+            Section("Service") {
                 LabeledContent("Status") {
                     HStack(spacing: 6) {
                         StatusDot(state: model.connection == .connected ? .connected : .waiting)
@@ -53,7 +53,7 @@ private struct GeneralSettings: View {
                         }
                     }))
                 if loginItem.needsApproval {
-                    LabeledContent("Allow Munito Broker in Login Items to finish.") {
+                    LabeledContent("Allow Munikey in Login Items to finish.") {
                         Button("Open System Settings") { loginItem.openSystemSettings() }
                     }
                 }
@@ -76,7 +76,7 @@ private struct GeneralSettings: View {
                     }
                 }
             } footer: {
-                Text("Paste the command in Terminal to put munito-broker on your PATH. It uses the broker inside this app.")
+                Text("Paste the command in Terminal to put munikey on your PATH. It uses the munikey command inside this app.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -153,7 +153,7 @@ private struct ProfilesSettings: View {
             }
             Divider()
             HStack {
-                Text("The broker reads the file again for each grant.")
+                Text("Munikey reads the file again for each grant.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()

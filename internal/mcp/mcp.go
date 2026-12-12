@@ -98,7 +98,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	token, err := p.Token(r.Context())
 	if err != nil {
-		http.Error(w, "The broker has no token for this server: "+err.Error(), http.StatusBadGateway)
+		http.Error(w, "Munikey has no token for this server: "+err.Error(), http.StatusBadGateway)
 		return
 	}
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, p.Upstream.String(), bytes.NewReader(body))
@@ -186,7 +186,7 @@ func (p *Proxy) check(ctx context.Context, body []byte) []byte {
 			p.Record(params.Name, decision)
 		}
 		if decision == Deny {
-			refused = append(refused, toolError(m.ID, fmt.Sprintf("Munito Broker: the grant does not allow the tool %s.", params.Name)))
+			refused = append(refused, toolError(m.ID, fmt.Sprintf("Munikey: the grant does not allow the tool %s.", params.Name)))
 		}
 	}
 	if len(refused) == 0 {
@@ -200,7 +200,7 @@ func (p *Proxy) check(ctx context.Context, body []byte) []byte {
 	answers := make([]message, 0, len(messages))
 	for _, m := range messages {
 		if len(m.ID) > 0 && m.Method != "" {
-			answers = append(answers, toolError(m.ID, "Munito Broker: the batch holds a tool call that the grant does not allow."))
+			answers = append(answers, toolError(m.ID, "Munikey: the batch holds a tool call that the grant does not allow."))
 		}
 	}
 	data, _ := json.Marshal(answers)

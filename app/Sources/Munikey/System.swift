@@ -1,33 +1,33 @@
 import AppKit
-import BrokerKit
+import MunikeyKit
 import LocalAuthentication
 import ServiceManagement
 
 /// Starts the broker that the app carries, when no broker runs.
 struct DaemonLauncher: Sendable {
-    /// The broker inside the app: Contents/Resources/bin/munito-broker.
+    /// The broker inside the app: Contents/Resources/bin/munikey.
     var bundledBroker: URL? {
-        Bundle.main.url(forResource: "munito-broker", withExtension: nil, subdirectory: "bin")
+        Bundle.main.url(forResource: "munikey", withExtension: nil, subdirectory: "bin")
     }
 
     func ensureRunning(_ client: ControlClient) async throws {
         if await client.isRunning() { return }
         guard let binary = bundledBroker else {
-            throw BrokerError(message: String(localized: "The broker does not run. Start it with “munito-broker serve”."))
+            throw BrokerError(message: String(localized: "The Munikey service does not run. Start it with “munikey serve”."))
         }
         try launch(binary)
         for _ in 0..<50 {
             if await client.isRunning() { return }
             try await Task.sleep(for: .milliseconds(100))
         }
-        throw BrokerError(message: String(localized: "The broker did not start. Its log is ~/.munito-broker/broker.log."))
+        throw BrokerError(message: String(localized: "The Munikey service did not start. Its log is ~/.munikey/munikey.log."))
     }
 
     private func launch(_ binary: URL) throws {
         let home = ControlClient.home
         let files = FileManager.default
         try files.createDirectory(at: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let logURL = home.appendingPathComponent("broker.log")
+        let logURL = home.appendingPathComponent("munikey.log")
         if !files.fileExists(atPath: logURL.path) {
             files.createFile(atPath: logURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
         }
@@ -61,7 +61,7 @@ enum Authenticator {
 
     static var approveSymbol: String { hasTouchID ? "touchid" : "lock" }
 
-    /// The reason completes the system's sentence: "Munito Broker is trying to …".
+    /// The reason completes the system's sentence: "Munikey is trying to …".
     @MainActor
     static func confirm(reason: String) async -> Bool {
         let context = LAContext()
@@ -109,7 +109,7 @@ enum Files {
         if !files.fileExists(atPath: url.path) {
             try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
                                       attributes: [.posixPermissions: 0o700])
-            if let example = Bundle.main.url(forResource: "broker", withExtension: "toml") {
+            if let example = Bundle.main.url(forResource: "munikey", withExtension: "toml") {
                 try files.copyItem(at: example, to: url)
             } else {
                 files.createFile(atPath: url.path, contents: Data(), attributes: [.posixPermissions: 0o600])
@@ -127,7 +127,7 @@ enum Files {
     /// The command that puts the broker's command line on the PATH.
     static var installCommand: String? {
         guard let broker = DaemonLauncher().bundledBroker else { return nil }
-        return "sudo ln -sf '\(broker.path)' /usr/local/bin/munito-broker"
+        return "sudo ln -sf '\(broker.path)' /usr/local/bin/munikey"
     }
 
     static func copy(_ text: String) {

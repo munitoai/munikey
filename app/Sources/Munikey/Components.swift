@@ -1,4 +1,4 @@
-import BrokerKit
+import MunikeyKit
 import SwiftUI
 
 /// One service of a profile: what the grant gives, and how.

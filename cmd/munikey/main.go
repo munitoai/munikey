@@ -1,4 +1,4 @@
-// Command munito-broker runs on the person's machine. It keeps the credentials, starts grants after one approval,
+// Command munikey runs on the person's machine. It keeps the credentials, starts grants after one approval,
 // and gives agents in remote sandboxes only the rights of a profile, until the grant ends.
 package main
 
@@ -23,31 +23,31 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/munitoai/broker/internal/broker"
-	"github.com/munitoai/broker/internal/config"
-	"github.com/munitoai/broker/internal/github"
-	"github.com/munitoai/broker/internal/linear"
-	"github.com/munitoai/broker/internal/source"
+	"github.com/munitoai/munikey/internal/broker"
+	"github.com/munitoai/munikey/internal/config"
+	"github.com/munitoai/munikey/internal/github"
+	"github.com/munitoai/munikey/internal/linear"
+	"github.com/munitoai/munikey/internal/source"
 )
 
 var version = "dev"
 
-const usage = `munito-broker gives agents in remote sandboxes short, scoped credentials from this machine.
+const usage = `munikey gives agents in remote sandboxes short, scoped credentials from this machine.
 
 Usage:
-  munito-broker grant start --profile NAME (--target SSH_DESTINATION | --all) [--for 8h]
-  munito-broker grant list
-  munito-broker grant revoke GRANT_ID
-  munito-broker attach --target SSH_DESTINATION [--profile NAME]   attach an open grant for all sandboxes
-  munito-broker detach --target SSH_DESTINATION
-  munito-broker login linear --profile NAME                         sign in to Linear once, with PKCE
-  munito-broker check [--profile NAME] [--mint]                     read each source of the profiles
-  munito-broker store REFERENCE < FILE                              store a value from stdin, such as a private key
-  munito-broker audit [-n 20]
-  munito-broker serve                                               run the broker in the foreground
-  munito-broker version
+  munikey grant start --profile NAME (--target SSH_DESTINATION | --all) [--for 8h]
+  munikey grant list
+  munikey grant revoke GRANT_ID
+  munikey attach --target SSH_DESTINATION [--profile NAME]   attach an open grant for all sandboxes
+  munikey detach --target SSH_DESTINATION
+  munikey login linear --profile NAME                         sign in to Linear once, with PKCE
+  munikey check [--profile NAME] [--mint]                     read each source of the profiles
+  munikey store REFERENCE < FILE                              store a value from stdin, such as a private key
+  munikey audit [-n 20]
+  munikey serve                                               run the broker in the foreground
+  munikey version
 
-The profiles are in ` + "~/.config/munito-broker/broker.toml" + ` ($MUNITO_BROKER_CONFIG).
+The profiles are in ` + "~/.config/munikey/munikey.toml" + ` ($MUNIKEY_CONFIG).
 `
 
 func main() {
@@ -76,7 +76,7 @@ func main() {
 	case "audit":
 		err = audit(os.Args[2:])
 	case "version", "--version":
-		fmt.Println("munito-broker", version)
+		fmt.Println("munikey", version)
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 	default:
@@ -84,17 +84,17 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "munito-broker:", err)
+		fmt.Fprintln(os.Stderr, "munikey:", err)
 		os.Exit(1)
 	}
 }
 
 func home() string {
-	if dir := os.Getenv("MUNITO_BROKER_HOME"); dir != "" {
+	if dir := os.Getenv("MUNIKEY_HOME"); dir != "" {
 		return dir
 	}
 	h, _ := os.UserHomeDir()
-	return filepath.Join(h, ".munito-broker")
+	return filepath.Join(h, ".munikey")
 }
 
 func serve(ctx context.Context) error {
@@ -113,7 +113,7 @@ func serve(ctx context.Context) error {
 		Version:    version,
 		Audit:      broker.NewAudit(filepath.Join(h, "audit.jsonl")),
 	}
-	fmt.Fprintf(os.Stderr, "munito-broker %s serves %s\n", version, broker.ControlSocket(h))
+	fmt.Fprintf(os.Stderr, "munikey %s serves %s\n", version, broker.ControlSocket(h))
 	return d.Serve(ctx)
 }
 
@@ -134,7 +134,7 @@ func control(ctx context.Context) (*http.Client, error) {
 	if err := os.MkdirAll(home(), 0o700); err != nil {
 		return nil, err
 	}
-	logFile, err := os.OpenFile(filepath.Join(home(), "broker.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	logFile, err := os.OpenFile(filepath.Join(home(), "munikey.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +143,7 @@ func control(ctx context.Context) (*http.Client, error) {
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start the broker: %w", err)
+		return nil, fmt.Errorf("start the Munikey service: %w", err)
 	}
 	_ = cmd.Process.Release()
 	for range 50 {
@@ -152,13 +152,13 @@ func control(ctx context.Context) (*http.Client, error) {
 			return c, nil
 		}
 	}
-	return nil, fmt.Errorf("the broker did not start: see %s", filepath.Join(home(), "broker.log"))
+	return nil, fmt.Errorf("the Munikey service did not start: see %s", filepath.Join(home(), "munikey.log"))
 }
 
 func healthy(ctx context.Context, c *http.Client) bool {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://broker/v1/health", nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://munikey/v1/health", nil)
 	resp, err := c.Do(req)
 	if err != nil {
 		return false
@@ -177,7 +177,7 @@ func call(ctx context.Context, method, path string, body, out any) error {
 		data, _ := json.Marshal(body)
 		payload = bytes.NewReader(data)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://broker"+path, payload)
+	req, err := http.NewRequestWithContext(ctx, method, "http://munikey"+path, payload)
 	if err != nil {
 		return err
 	}
@@ -227,7 +227,7 @@ func grantCommand(ctx context.Context, args []string) error {
 			return err
 		}
 		if status.App {
-			fmt.Println("Approve the grant in the Munito Broker app.")
+			fmt.Println("Approve the grant in the Munikey app.")
 		} else if terminal() {
 			ok, err := askInTerminal(req)
 			if err != nil {
@@ -371,8 +371,8 @@ func login(ctx context.Context, args []string) error {
 	if err := source.New(cfg.Infisical).Set(ctx, l.Token, string(data)); err != nil {
 		return err
 	}
-	fmt.Printf("Signed in to Linear as %s, with %s. The broker keeps the sign-in at %s.\n", l.Actor, set.Scope, l.Token)
-	fmt.Println("Restart the broker if it runs, so it reads the new sign-in: munito-broker grant list shows it.")
+	fmt.Printf("Signed in to Linear as %s, with %s. Munikey keeps the sign-in at %s.\n", l.Actor, set.Scope, l.Token)
+	fmt.Println("Restart the Munikey service if it runs, so it reads the new sign-in.")
 	return nil
 }
 
@@ -440,7 +440,7 @@ func check(ctx context.Context, args []string) error {
 			if err == nil {
 				var set linear.TokenSet
 				if err = json.Unmarshal([]byte(text), &set); err == nil && set.RefreshToken == "" {
-					err = errors.New("no refresh token: run munito-broker login linear")
+					err = errors.New("no refresh token: run munikey login linear")
 				}
 			}
 			report(name, "linear sign-in", err)
@@ -459,10 +459,10 @@ func check(ctx context.Context, args []string) error {
 // store writes a value from standard input, so the value never shows in the shell history or the list of processes.
 func store(ctx context.Context, args []string) error {
 	if len(args) != 1 {
-		return errors.New("store needs one reference, such as keychain:munito-broker/github-app-key")
+		return errors.New("store needs one reference, such as keychain:munikey/github-app-key")
 	}
 	if terminal() {
-		return errors.New("give the value on standard input: munito-broker store REFERENCE < FILE")
+		return errors.New("give the value on standard input: munikey store REFERENCE < FILE")
 	}
 	data, err := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
 	if err != nil {

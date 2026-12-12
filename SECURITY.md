@@ -7,7 +7,7 @@ repository. Do not open a public issue for it. The maintainers read each report.
 
 ## The model
 
-Munito Broker keeps your credentials on your machine, and gives an agent in a remote sandbox only the rights of a
+Munikey keeps your credentials on your machine, and gives an agent in a remote sandbox only the rights of a
 profile, for a limited time, after one approval.
 
 ### What it protects
@@ -16,7 +16,7 @@ profile, for a limited time, after one approval.
   refresh token of Linear.
 - **A credential that enters a sandbox is short and narrow** where the service allows it. A GitHub token carries only
   the repositories and permissions of the profile, and GitHub ends it after one hour.
-- **A grant ends**: at its end time, when you revoke it, or when its sandbox detaches. The broker then revokes each
+- **A grant ends**: at its end time, when you revoke it, or when its sandbox detaches. Munikey then revokes each
   lease that it gave, where the service can revoke it.
 - **The channel is end-to-end encrypted.** Each attachment has its own pair of certificates, and each side accepts
   only the certificate of the other. An SSH server that ends SSH at its edge sees only encrypted bytes.
@@ -29,9 +29,9 @@ profile, for a limited time, after one approval.
 - **An agent that a prompt injection steers can misuse the rights inside a grant.** Keep profiles narrow, and make
   destructive tools ask.
 - **The provider of a sandbox controls the VM**, and can read its memory.
-- **A static credential, once given to a command, can be copied.** The broker marks static credentials as weaker,
+- **A static credential, once given to a command, can be copied.** Munikey marks static credentials as weaker,
   and never gives one as a lease.
-- **A process of your own account can reach the broker's control socket**, as it can read your files. The approval
+- **A process of your own account can reach the control socket of Munikey**, as it can read your files. The approval
   with Touch ID proves that you are there. It is not a wall against software that already runs as you.
 
 ## The supply chain of this repository

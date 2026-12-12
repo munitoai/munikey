@@ -180,7 +180,7 @@ func (o *OAuth) Login(ctx context.Context, redirect string, scopes []string, act
 			failure <- err
 			return
 		}
-		_, _ = io.WriteString(w, "Munito Broker is signed in to Linear. You can close this tab.\n")
+		_, _ = io.WriteString(w, "Munikey is signed in to Linear. You can close this tab.\n")
 		result <- set
 	})}
 	go func() { _ = server.Serve(listener) }()
@@ -232,7 +232,7 @@ func (t *Tokens) Access(ctx context.Context) (TokenSet, error) {
 	if t.set == nil {
 		set, err := t.Store.Load(ctx)
 		if err != nil {
-			return TokenSet{}, fmt.Errorf("linear: no saved sign-in (run `munito-broker login linear`): %w", err)
+			return TokenSet{}, fmt.Errorf("linear: no saved sign-in (run `munikey login linear`): %w", err)
 		}
 		t.set = &set
 	}
@@ -258,7 +258,7 @@ func (t *Tokens) Renew(ctx context.Context) (TokenSet, error) {
 
 func (t *Tokens) refresh(ctx context.Context) (TokenSet, error) {
 	if t.set.RefreshToken == "" {
-		return TokenSet{}, errors.New("linear: the saved sign-in has no refresh token: run `munito-broker login linear` again")
+		return TokenSet{}, errors.New("linear: the saved sign-in has no refresh token: run `munikey login linear` again")
 	}
 	fresh, err := t.OAuth.Refresh(ctx, t.set.RefreshToken)
 	if err != nil {

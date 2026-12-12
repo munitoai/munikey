@@ -1,5 +1,5 @@
 import AppKit
-import BrokerKit
+import MunikeyKit
 import SwiftUI
 
 /// The window of the menu bar item: the open grants, and the commands of the app.
@@ -26,7 +26,7 @@ struct MenuContent: View {
 
     private var header: some View {
         HStack {
-            Text("Munito Broker").font(.headline)
+            Text("Munikey").font(.headline)
             Spacer()
             switch model.connection {
             case .connected:
@@ -40,7 +40,7 @@ struct MenuContent: View {
             case .unavailable:
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.yellow)
-                    .accessibilityLabel(Text("The broker does not run"))
+                    .accessibilityLabel(Text("The Munikey service does not run"))
             }
         }
     }
@@ -50,7 +50,7 @@ struct MenuContent: View {
         switch model.connection {
         case .unavailable(let message):
             VStack(alignment: .leading, spacing: 8) {
-                Text("The broker does not run").font(.headline)
+                Text("The Munikey service does not run").font(.headline)
                 Text(message)
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -60,7 +60,7 @@ struct MenuContent: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
         case .starting where model.grants.isEmpty:
-            Text("Connecting to the broker…")
+            Text("Connecting to the Munikey service…")
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
                 .padding(20)
@@ -117,7 +117,7 @@ struct MenuContent: View {
             Button {
                 NSApp.terminate(nil)
             } label: {
-                Label("Quit Munito Broker", systemImage: "power")
+                Label("Quit Munikey", systemImage: "power")
             }
             .keyboardShortcut("q")
         }

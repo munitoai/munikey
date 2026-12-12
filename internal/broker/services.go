@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/munitoai/broker/internal/config"
-	"github.com/munitoai/broker/internal/github"
-	"github.com/munitoai/broker/internal/linear"
-	"github.com/munitoai/broker/internal/source"
-	"github.com/munitoai/broker/internal/wire"
+	"github.com/munitoai/munikey/internal/config"
+	"github.com/munitoai/munikey/internal/github"
+	"github.com/munitoai/munikey/internal/linear"
+	"github.com/munitoai/munikey/internal/source"
+	"github.com/munitoai/munikey/internal/wire"
 )
 
 // Services turns a profile into credentials. It reads root credentials from their sources each time, and keeps only
@@ -98,7 +98,7 @@ func (s *Services) LinearLease(ctx context.Context, g *grant) (wire.TokenRespons
 		return wire.TokenResponse{}, refusal("the grant gives no Linear access")
 	}
 	if l.Away != config.AwayLease {
-		return wire.TokenResponse{}, refusal("in tunnel mode the Linear token stays on the broker: use the MCP endpoint")
+		return wire.TokenResponse{}, refusal("in tunnel mode the Linear token stays with Munikey: use the MCP endpoint")
 	}
 	set, err := s.LinearTokens(g).Access(ctx)
 	if err != nil {
@@ -170,7 +170,7 @@ func (r refStore) Load(ctx context.Context) (linear.TokenSet, error) {
 	}
 	var set linear.TokenSet
 	if err := json.Unmarshal([]byte(text), &set); err != nil {
-		return linear.TokenSet{}, fmt.Errorf("%s does not hold a sign-in of the broker: %w", r.ref, err)
+		return linear.TokenSet{}, fmt.Errorf("%s does not hold a sign-in of Munikey: %w", r.ref, err)
 	}
 	return set, nil
 }

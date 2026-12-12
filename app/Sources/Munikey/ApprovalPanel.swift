@@ -1,9 +1,9 @@
 import AppKit
-import BrokerKit
+import MunikeyKit
 import os
 import SwiftUI
 
-private let log = Logger(subsystem: "ai.munito.broker", category: "approval")
+private let log = Logger(subsystem: "ai.munito.munikey", category: "approval")
 
 /// Shows the first open question in a floating panel, above other apps and on each Space, until it gets an answer.
 @MainActor

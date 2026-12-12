@@ -1,4 +1,4 @@
-module github.com/munitoai/broker
+module github.com/munitoai/munikey
 
 go 1.27.5
 

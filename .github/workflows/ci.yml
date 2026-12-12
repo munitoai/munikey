@@ -43,15 +43,15 @@ jobs:
           cache: true
       - run: mise run check:swift
       - run: mise run build:app
-      - name: Start the broker that the app carries, and check that it answers
+      - name: Start the service that the app carries, and check that it answers
         run: |
-          app="dist/Munito Broker.app"
+          app="dist/Munikey.app"
           codesign --verify --deep --strict --verbose=2 "$app"
-          export MUNITO_BROKER_HOME="$RUNNER_TEMP/broker"
-          "$app/Contents/Resources/bin/munito-broker" serve &
+          export MUNIKEY_HOME="$RUNNER_TEMP/munikey"
+          "$app/Contents/Resources/bin/munikey" serve &
           for _ in $(seq 1 50); do
-            curl -sf --unix-socket "$MUNITO_BROKER_HOME/control.sock" http://broker/v1/health && break
+            curl -sf --unix-socket "$MUNIKEY_HOME/control.sock" http://munikey/v1/health && break
             sleep 0.2
           done
-          curl -sf --unix-socket "$MUNITO_BROKER_HOME/control.sock" http://broker/v1/status
+          curl -sf --unix-socket "$MUNIKEY_HOME/control.sock" http://munikey/v1/status
           kill %1

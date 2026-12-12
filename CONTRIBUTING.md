@@ -14,7 +14,7 @@ The app needs macOS 14 or later, and Swift 6. The Command Line Tools are enough:
 ```bash
 mise run check      # every check over the whole tree: what CI runs
 mise run test       # the Go tests, and the tests of the app on macOS
-mise run build:app  # dist/Munito Broker.app, with an ad-hoc signature
+mise run build:app  # dist/Munikey.app, with an ad-hoc signature
 ```
 
 Each check is a hook in `.pre-commit-config.yaml` that calls a task in `mise.toml`. Add a check as one hook and one
