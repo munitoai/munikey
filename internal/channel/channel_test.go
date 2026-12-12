@@ -68,3 +68,15 @@ func TestEachSideAcceptsOnlyTheCertificateOfItsAttachment(t *testing.T) {
 		t.Fatal("the client accepted the broker of another attachment")
 	}
 }
+
+func TestAnEndedAttachmentConnectsNoMore(t *testing.T) {
+	keys, err := NewKeys("a_old", time.Now().Add(-time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, _ := ServerConfig(keys)
+	client, _ := ClientConfig(keys.ServerCert, keys.ClientCert, keys.ClientKey)
+	if serr, cerr := handshake(t, server, client); serr == nil && cerr == nil {
+		t.Fatal("the certificates of an ended attachment still connect")
+	}
+}

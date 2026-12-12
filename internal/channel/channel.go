@@ -76,14 +76,16 @@ func ServerConfig(k Keys) (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	want, err := der(k.ClientCert)
+	pool, want, err := only(k.ClientCert)
 	if err != nil {
 		return nil, err
 	}
 	return &tls.Config{
-		MinVersion:            tls.VersionTLS13,
-		Certificates:          []tls.Certificate{cert},
-		ClientAuth:            tls.RequireAnyClientCert,
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{cert},
+		// The pool holds the one client certificate of this attachment, so the standard check accepts nothing else.
+		ClientAuth:            tls.RequireAndVerifyClientCert,
+		ClientCAs:             pool,
 		VerifyPeerCertificate: pinned(want),
 	}, nil
 }
@@ -94,7 +96,7 @@ func ClientConfig(serverCert, clientCert, clientKey string) (*tls.Config, error)
 	if err != nil {
 		return nil, err
 	}
-	want, err := der(serverCert)
+	pool, want, err := only(serverCert)
 	if err != nil {
 		return nil, err
 	}
@@ -102,23 +104,33 @@ func ClientConfig(serverCert, clientCert, clientKey string) (*tls.Config, error)
 		MinVersion:   tls.VersionTLS13,
 		Certificates: []tls.Certificate{cert},
 		ServerName:   ServerName,
-		// The pin below is the whole check: the one certificate of this attachment, and no authority.
-		InsecureSkipVerify:    true, //nolint:gosec
+		// The pool holds the one broker certificate of this attachment, and no authority.
+		RootCAs:               pool,
 		VerifyPeerCertificate: pinned(want),
 	}, nil
 }
 
+// only makes a pool of one certificate. Go trusts a certificate that is itself in the pool, so a self-signed
+// certificate of an attachment passes the standard check, and every other certificate fails it.
+func only(certPEM string) (*x509.CertPool, []byte, error) {
+	raw, err := der(certPEM)
+	if err != nil {
+		return nil, nil, err
+	}
+	cert, err := x509.ParseCertificate(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(cert)
+	return pool, raw, nil
+}
+
+// pinned checks again, after the standard check, that the other side shows exactly the expected certificate.
 func pinned(want []byte) func([][]byte, [][]*x509.Certificate) error {
 	return func(raw [][]byte, _ [][]*x509.Certificate) error {
 		if len(raw) == 0 || !bytes.Equal(raw[0], want) {
 			return errors.New("channel: the other side shows a certificate that this attachment did not make")
-		}
-		cert, err := x509.ParseCertificate(raw[0])
-		if err != nil {
-			return err
-		}
-		if time.Now().After(cert.NotAfter) {
-			return errors.New("channel: the certificate of this attachment has ended")
 		}
 		return nil
 	}
