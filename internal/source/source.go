@@ -139,6 +139,28 @@ func (r *Resolver) Set(ctx context.Context, ref, value string) error {
 	return fmt.Errorf("%s: Munikey can write only to keychain: and file: references", ref)
 }
 
+// Delete removes a value that Munikey stored. A value that is already gone is no error.
+func (r *Resolver) Delete(ctx context.Context, ref string) error {
+	parsed, err := Parse(ref)
+	if err != nil {
+		return err
+	}
+	switch parsed.Kind {
+	case "keychain":
+		if _, err := r.Keychain(ctx, "", "delete-generic-password", "-s", parsed.Name, "-a", parsed.Path); err != nil &&
+			!strings.Contains(err.Error(), "could not be found") {
+			return fmt.Errorf("%s: %w", ref, err)
+		}
+		return nil
+	case "file":
+		if err := os.Remove(expand(parsed.Name)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	return fmt.Errorf("%s: Munikey can delete only keychain: and file: references", ref)
+}
+
 func (r *Resolver) keychainGet(ctx context.Context, ref Ref) (string, error) {
 	out, err := r.Keychain(ctx, "", "find-generic-password", "-s", ref.Name, "-a", ref.Path, "-w")
 	if err != nil {

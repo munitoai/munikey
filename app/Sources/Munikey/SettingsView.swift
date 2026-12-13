@@ -6,6 +6,8 @@ struct SettingsView: View {
         TabView {
             GeneralSettings()
                 .tabItem { Label("General", systemImage: "gearshape") }
+            ConnectionsSettings()
+                .tabItem { Label("Connections", systemImage: "link") }
             ProfilesSettings()
                 .tabItem { Label("Profiles", systemImage: "person.2") }
             ActivitySettings()
@@ -120,6 +122,83 @@ private struct PathActions: View {
     }
 }
 
+private struct ConnectionsSettings: View {
+    @Environment(BrokerModel.self) private var model
+    @AppStorage("githubOrganization") private var organization = ""
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(model.connections) { connection in
+                    ConnectionRow(connection: connection, organization: connection.service == "github" ? $organization : nil)
+                }
+            } footer: {
+                Text("Munikey makes a GitHub App of your own and keeps its key in your Keychain. Linear needs no app: you sign in once.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let error = model.connectError {
+                Section {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.red)
+                        .textSelection(.enabled)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .task { await model.loadConnections() }
+    }
+}
+
+private struct ConnectionRow: View {
+    @Environment(BrokerModel.self) private var model
+    let connection: ConnectionInfo
+    let organization: Binding<String>?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Image(systemName: ServiceRow.symbol(connection.service))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(connection.title).font(.headline)
+                    Text(connection.connected ? (connection.detail ?? "") : String(localized: "Not connected"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                if model.connecting == connection.service {
+                    ProgressView().controlSize(.small)
+                    Text("Finish in your browser…").font(.callout).foregroundStyle(.secondary)
+                } else {
+                    if connection.connected {
+                        if let manage = connection.manage.flatMap(URL.init(string:)) {
+                            Button("Repositories…") { NSWorkspace.shared.open(manage) }
+                        }
+                        Button("Disconnect", role: .destructive) {
+                            Task { await model.disconnect(service: connection.service) }
+                        }
+                    }
+                    Button(connection.connected ? "Connect Again…" : "Connect…") {
+                        Task { await model.connect(service: connection.service, owner: organization?.wrappedValue) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.connecting != nil)
+                }
+            }
+            if let organization, !connection.connected {
+                TextField("Organization", text: organization, prompt: Text("Your own account"))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 260)
+                    .padding(.leading, 28)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
 private struct ProfilesSettings: View {
     @Environment(BrokerModel.self) private var model
 
@@ -133,7 +212,7 @@ private struct ProfilesSettings: View {
                 }
             } else if model.profiles.isEmpty {
                 ContentUnavailableView("No Profiles", systemImage: "person.badge.key",
-                                       description: Text("A profile names the rights that a grant gives."))
+                                       description: Text("Connect GitHub or Linear, and Munikey makes a profile for them."))
             } else {
                 List {
                     ForEach(model.profiles) { profile in

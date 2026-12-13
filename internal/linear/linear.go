@@ -27,14 +27,21 @@ type TokenSet struct {
 	Scope        string    `json:"scope,omitempty"`
 }
 
-// OAuth is the client of Linear's OAuth endpoints.
+// OAuth is the client of Linear's OAuth endpoints: the ones of an OAuth app of Linear's API, or the standard ones of
+// Linear's MCP server, which a client registers itself for. TokenURL and Resource select the standard ones.
 type OAuth struct {
 	ClientID  string
 	API       string // https://api.linear.app
 	Authorize string // https://linear.app/oauth/authorize
+	TokenURL  string // https://mcp.linear.app/token
+	RevokeURL string
+	Resource  string // https://mcp.linear.app/mcp
 	HTTP      *http.Client
 	Now       func() time.Time
 }
+
+// Standard says that the server is a standard OAuth 2.1 server, such as the one of Linear's MCP server.
+func (o *OAuth) Standard() bool { return o.Resource != "" }
 
 func NewOAuth(clientID, api, authorize string) *OAuth {
 	return &OAuth{ClientID: clientID, API: strings.TrimRight(api, "/"), Authorize: authorize,
@@ -43,6 +50,18 @@ func NewOAuth(clientID, api, authorize string) *OAuth {
 
 // AuthorizeURL is the page where the person approves the app.
 func (o *OAuth) AuthorizeURL(redirect string, scopes []string, actor, state, challenge string) string {
+	if o.Standard() {
+		return o.Authorize + "?" + url.Values{
+			"client_id":             {o.ClientID},
+			"redirect_uri":          {redirect},
+			"response_type":         {"code"},
+			"scope":                 {strings.Join(scopes, " ")},
+			"state":                 {state},
+			"resource":              {o.Resource},
+			"code_challenge":        {challenge},
+			"code_challenge_method": {"S256"},
+		}.Encode()
+	}
 	query := url.Values{
 		"client_id":             {o.ClientID},
 		"redirect_uri":          {redirect},
@@ -75,8 +94,14 @@ func (o *OAuth) Refresh(ctx context.Context, refresh string) (TokenSet, error) {
 
 // Revoke ends a token at Linear.
 func (o *OAuth) Revoke(ctx context.Context, token string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, o.API+"/oauth/revoke",
-		strings.NewReader(url.Values{"token": {token}}.Encode()))
+	endpoint, form := o.API+"/oauth/revoke", url.Values{"token": {token}}
+	if o.RevokeURL != "" {
+		endpoint = o.RevokeURL
+	}
+	if o.Standard() {
+		form.Set("client_id", o.ClientID)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return err
 	}
@@ -93,7 +118,14 @@ func (o *OAuth) Revoke(ctx context.Context, token string) error {
 }
 
 func (o *OAuth) token(ctx context.Context, form url.Values) (TokenSet, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, o.API+"/oauth/token", strings.NewReader(form.Encode()))
+	endpoint := o.API + "/oauth/token"
+	if o.TokenURL != "" {
+		endpoint = o.TokenURL
+	}
+	if o.Resource != "" {
+		form.Set("resource", o.Resource)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return TokenSet{}, err
 	}

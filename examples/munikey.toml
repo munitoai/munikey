@@ -1,4 +1,7 @@
 # Munikey: put this file at ~/.config/munikey/munikey.toml.
+# You need it only for more than one profile. With `munikey connect github` and `munikey connect linear`, and with no
+# file, the profile "dev" gives each connected account. Here, an empty [profiles.NAME.github] or
+# [profiles.NAME.linear] section uses the connection.
 # A reference such as "keychain:munikey/github-app-key" names where the broker reads a credential.
 # It reads each credential on this machine, and it never writes one to this file.
 
@@ -17,23 +20,19 @@ max_grant = "24h"
 # hosts of the http rules below. The agent then needs no setup, and holds only placeholders.
 egress = true
 
-# GitHub: tokens of a GitHub App installation, cut to these repositories and permissions, which end after one hour.
+# GitHub: tokens of your GitHub App (munikey connect github), cut to these repositories and permissions. GitHub ends
+# each token after one hour. With no repositories, the profile gives each repository of the installation.
 [profiles.dev.github]
-app_client_id = "Iv23li..."
-private_key = "keychain:munikey/github-app-key"
-installation_id = 12345678
 repositories = ["acme/app", "acme/infra"]
 permissions = { contents = "write", pull_requests = "write" }
 # "tunnel": the sandbox asks for each token. "lease": the sandbox keeps its last token while this machine sleeps.
 away = "tunnel"
+# An app of another account instead: app_client_id, private_key and installation_id. A static token: token = "...".
 
-# Linear: the broker reaches Linear's MCP server for the agent, with an OAuth sign-in that it keeps and refreshes.
-# Run `munikey login linear --profile dev` once after you create the OAuth app.
+# Linear: the broker reaches Linear's MCP server for the agent, with the sign-in of munikey connect linear, which it
+# keeps and refreshes. A Linear OAuth app of your own can act as an app user: give client_id, token = "keychain:...",
+# and actor = "app", then run munikey login linear --profile dev.
 [profiles.dev.linear]
-client_id = "<client id of your Linear OAuth app>"
-token = "keychain:munikey/linear-dev"
-actor = "app"
-scopes = ["read", "issues:create", "comments:create"]
 deny_tools = ["delete_*"]
 ask_tools = ["update_project"]
 # "lease": while this machine sleeps, the sandbox uses the access token until it ends, and filters the tools itself.

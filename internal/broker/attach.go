@@ -31,6 +31,7 @@ type attachment struct {
 	keys   channel.Keys
 	sock   string
 	home   string
+	client string
 	server *http.Server
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -166,6 +167,11 @@ func (a *attachment) prepare(ctx context.Context) error {
 	if g.profile.Egress {
 		setup = append(setup, hookScript(client))
 	}
+	// Each agent of the sandbox user gets the MCP server of the grant, so no agent needs setup.
+	if g.profile.Linear != nil {
+		setup = append(setup, fmt.Sprintf(`%s wire linear >>"$HOME/.munikey/serve.log" 2>&1 || true`, shellQuote(client)))
+	}
+	a.client = client
 	if _, err := a.d.Remote.Run(ctx, a.Target, "sh -s", strings.NewReader(strings.Join(setup, "\n")+"\n")); err != nil {
 		return fmt.Errorf("set up the sandbox client: %w", err)
 	}
@@ -282,7 +288,11 @@ func (a *attachment) stop(clean bool) {
 	if clean {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		_, _ = a.d.Remote.Run(ctx, a.Target, `D="$HOME/.munikey"; rm -f "$D/grant.json" "$D/attach" "$D/lease.json" "$D/munikey.sock"`, nil)
+		unwire := ""
+		if a.client != "" {
+			unwire = fmt.Sprintf(`; if [ -x %[1]s ]; then %[1]s unwire >>"$D/serve.log" 2>&1 || true; fi`, shellQuote(a.client))
+		}
+		_, _ = a.d.Remote.Run(ctx, a.Target, `D="$HOME/.munikey"; rm -f "$D/grant.json" "$D/attach" "$D/lease.json" "$D/munikey.sock"`+unwire, nil)
 	}
 }
 

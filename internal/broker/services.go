@@ -32,8 +32,14 @@ func NewServices() *Services {
 		linear:      map[string]*linear.Tokens{},
 		NewResolver: source.New,
 		NewMinter:   github.NewMinter,
-		NewOAuth:    func(l *config.Linear) *linear.OAuth { return linear.NewOAuth(l.ClientID, l.API, l.Authorize) },
+		NewOAuth:    newOAuth,
 	}
+}
+
+func newOAuth(l *config.Linear) *linear.OAuth {
+	o := linear.NewOAuth(l.ClientID, l.API, l.Authorize)
+	o.TokenURL, o.RevokeURL, o.Resource = l.TokenURL, l.RevokeURL, l.Resource
+	return o
 }
 
 // GitHub gives a token of the profile: a fresh installation token, or the static token.

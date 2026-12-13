@@ -84,6 +84,21 @@ import Testing
         #expect(profiles.first?.maxSeconds == 86400 && profiles.first?.defaultSeconds == 28800)
     }
 
+    @Test func connectionsAndFlowsDecodeFromGo() throws {
+        let connections = try JSON.decoder.decode([ConnectionInfo].self, from: Data("""
+        [{"service":"github","title":"GitHub","connected":true,"detail":"The app munikey-acme on acme, 2 repositories",
+          "manage":"https://github.com/apps/munikey-acme/installations/new","since":"2026-12-12T20:41:03.123456-08:00"},
+         {"service":"linear","title":"Linear","connected":false}]
+        """.utf8))
+        #expect(connections.map(\.id) == ["github", "linear"])
+        #expect(connections[0].connected && connections[0].since != nil && connections[1].since == nil)
+        let flow = try JSON.decoder.decode(ConnectFlow.self, from: Data(#"{"state":"abc","service":"linear","url":"https://mcp.linear.app/authorize?x=1","status":"waiting"}"#.utf8))
+        #expect(flow.isWaiting && flow.url?.hasPrefix("https://") == true)
+        #expect(ControlClient.decodeEvent(#"{"type":"connections"}"#) == .connectionsChanged)
+        let request = String(decoding: try JSON.encoder.encode(ConnectRequest(service: "github", owner: "acme")), as: UTF8.self)
+        #expect(request.contains(#""owner":"acme""#) && request.contains(#""service":"github""#))
+    }
+
     @Test func aStartRequestEncodesAsTheBrokerReadsIt() throws {
         let one = try JSONSerialization.jsonObject(with: JSON.encoder.encode(
             StartRequest(profile: "dev", target: "sbx-1", all: false, seconds: 3600, approved: true))) as? [String: Any]

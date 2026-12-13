@@ -1,0 +1,528 @@
+package broker
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base32"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"log"
+	"net"
+	"net/http"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/munitoai/munikey/internal/config"
+	"github.com/munitoai/munikey/internal/github"
+	"github.com/munitoai/munikey/internal/linear"
+	"github.com/munitoai/munikey/internal/mcpauth"
+	"github.com/munitoai/munikey/internal/source"
+)
+
+// Connector runs the flows of `munikey connect`. Each flow ends in the person's browser, at a callback on this Mac,
+// and leaves a connection in connections.json and its secret in the Keychain. The person creates no app by hand.
+type Connector struct {
+	// Address is where the callbacks arrive. GitHub and Linear send the browser back to it.
+	Address   string
+	GitHubWeb string
+	GitHubAPI string
+	LinearMCP string
+	HTTP      *http.Client
+	Resolver  *source.Resolver
+	// SecretRef names where a secret of a connection goes: the Keychain on a Mac.
+	SecretRef func(name string) string
+	Path      string
+	OnChange  func()
+	Now       func() time.Time
+
+	mu     sync.Mutex
+	flows  map[string]*flow
+	server *http.Server
+}
+
+// FlowView is what the command line and the app see of a flow.
+type FlowView struct {
+	State   string `json:"state"`
+	Service string `json:"service"`
+	URL     string `json:"url,omitempty"`
+	// Status is waiting, done or failed.
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+type flow struct {
+	FlowView
+	owner    string
+	started  time.Time
+	verifier string
+	oauth    *linear.OAuth
+	linear   *config.LinearConnection
+	github   *config.GitHubConnection
+}
+
+// ConnectRequest starts a flow. Owner names a GitHub organization, or nothing for the person's own account.
+type ConnectRequest struct {
+	Service string `json:"service"`
+	Owner   string `json:"owner,omitempty"`
+}
+
+// ConnectionView is what the app shows of one connection.
+type ConnectionView struct {
+	Service   string    `json:"service"`
+	Title     string    `json:"title"`
+	Connected bool      `json:"connected"`
+	Detail    string    `json:"detail,omitempty"`
+	Manage    string    `json:"manage,omitempty"`
+	Since     time.Time `json:"since,omitzero"`
+}
+
+const flowLife = 15 * time.Minute
+
+// NewConnector makes the connector of a daemon, with the real GitHub and Linear.
+func NewConnector(home, configPath string) *Connector {
+	return &Connector{
+		Address:   "127.0.0.1:8721",
+		GitHubWeb: "https://github.com",
+		GitHubAPI: "https://api.github.com",
+		LinearMCP: "https://mcp.linear.app/mcp",
+		HTTP:      &http.Client{Timeout: 30 * time.Second},
+		Resolver:  source.New(nil),
+		SecretRef: func(name string) string {
+			if runtime.GOOS == "darwin" {
+				return "keychain:munikey/" + name
+			}
+			return "file:" + filepath.Join(home, "secrets", name)
+		},
+		Path: config.ConnectionsPath(configPath),
+		Now:  time.Now,
+	}
+}
+
+// Start starts a flow, and gives the page that the person opens.
+func (c *Connector) Start(ctx context.Context, req ConnectRequest) (FlowView, error) {
+	f := &flow{owner: strings.TrimSpace(req.Owner), started: c.Now()}
+	f.State, f.Service, f.Status = randomText(16), req.Service, "waiting"
+	switch req.Service {
+	case "github":
+		if f.owner != "" && !githubName(f.owner) {
+			return FlowView{}, refusal(fmt.Sprintf("%q is not a GitHub organization name", f.owner))
+		}
+		f.URL = "http://" + c.Address + "/github/start?state=" + f.State
+	case "linear":
+		server, err := mcpauth.Discover(ctx, c.HTTP, c.LinearMCP)
+		if err != nil {
+			return FlowView{}, err
+		}
+		scopes := []string{"read", "write"}
+		clientID, err := mcpauth.Register(ctx, c.HTTP, server, "Munikey", c.callback("/linear/callback"), scopes)
+		if err != nil {
+			return FlowView{}, err
+		}
+		f.oauth = linear.NewOAuth(clientID, "", server.Authorize)
+		f.oauth.TokenURL, f.oauth.RevokeURL, f.oauth.Resource = server.Token, server.Revocation, server.Resource
+		var challenge string
+		f.verifier, challenge = pkce()
+		f.linear = &config.LinearConnection{ClientID: clientID, MCP: c.LinearMCP, Authorize: server.Authorize,
+			TokenURL: server.Token, RevokeURL: server.Revocation, Resource: server.Resource, Scopes: scopes}
+		f.URL = f.oauth.AuthorizeURL(c.callback("/linear/callback"), scopes, "", f.State, challenge)
+	default:
+		return FlowView{}, refusal(fmt.Sprintf("Munikey cannot connect %q: it connects github and linear", req.Service))
+	}
+	if err := c.listen(); err != nil {
+		return FlowView{}, err
+	}
+	c.mu.Lock()
+	c.flows[f.State] = f
+	c.mu.Unlock()
+	time.AfterFunc(flowLife, func() { c.finish(f, "", errors.New("the flow ran out of time")) })
+	return f.FlowView, nil
+}
+
+// Flow reports one flow.
+func (c *Connector) Flow(state string) (FlowView, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f, ok := c.flows[state]
+	if !ok {
+		return FlowView{}, false
+	}
+	return f.FlowView, true
+}
+
+// Connections lists GitHub and Linear, connected or not.
+func (c *Connector) Connections() ([]ConnectionView, error) {
+	conns, err := config.LoadConnections(c.Path)
+	if err != nil {
+		return nil, err
+	}
+	github := ConnectionView{Service: "github", Title: "GitHub"}
+	if g := conns.GitHub; g != nil {
+		github.Connected, github.Since = true, g.Connected
+		repositories := fmt.Sprintf("%d repositories", len(g.Repositories))
+		if g.All {
+			repositories = "each repository"
+		}
+		github.Detail = fmt.Sprintf("The app %s on %s, %s", g.Slug, g.Owner, repositories)
+		github.Manage = c.GitHubWeb + "/apps/" + g.Slug + "/installations/new"
+	}
+	lin := ConnectionView{Service: "linear", Title: "Linear"}
+	if l := conns.Linear; l != nil {
+		lin.Connected, lin.Since = true, l.Connected
+		lin.Detail = "Linear's MCP server, as you, with " + strings.Join(l.Scopes, " and ")
+	}
+	return []ConnectionView{github, lin}, nil
+}
+
+// Disconnect forgets a connection and deletes its secret. A GitHub App stays at GitHub until the person deletes it.
+func (c *Connector) Disconnect(ctx context.Context, service string) error {
+	conns, err := config.LoadConnections(c.Path)
+	if err != nil {
+		return err
+	}
+	var ref string
+	switch service {
+	case "github":
+		if conns.GitHub == nil {
+			return nil
+		}
+		ref, conns.GitHub = conns.GitHub.PrivateKey, nil
+	case "linear":
+		if conns.Linear == nil {
+			return nil
+		}
+		ref, conns.Linear = conns.Linear.Token, nil
+	default:
+		return refusal(fmt.Sprintf("no connection %q", service))
+	}
+	if err := conns.Save(c.Path); err != nil {
+		return err
+	}
+	c.changed()
+	return c.Resolver.Delete(ctx, ref)
+}
+
+func (c *Connector) callback(path string) string { return "http://" + c.Address + path }
+
+// listen starts the callback server, if it does not run.
+func (c *Connector) listen() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.flows == nil {
+		c.flows = map[string]*flow{}
+	}
+	if c.server != nil {
+		return nil
+	}
+	listener, err := net.Listen("tcp", c.Address)
+	if err != nil {
+		return fmt.Errorf("Munikey waits for the browser at %s, and another program uses it: %w", c.Address, err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /github/start", c.githubStart)
+	mux.HandleFunc("GET /github/created", c.githubCreated)
+	mux.HandleFunc("GET /github/installed", c.githubInstalled)
+	mux.HandleFunc("GET /linear/callback", c.linearCallback)
+	c.server = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	server := c.server
+	go func() { _ = server.Serve(listener) }()
+	return nil
+}
+
+// finish ends a flow, and stops the callback server when no flow waits.
+func (c *Connector) finish(f *flow, detail string, err error) {
+	c.mu.Lock()
+	if f.Status != "waiting" {
+		c.mu.Unlock()
+		return
+	}
+	if err != nil {
+		f.Status, f.Error = "failed", err.Error()
+		log.Printf("connect %s: %v", f.Service, err)
+	} else {
+		f.Status, f.Detail = "done", detail
+	}
+	for state, other := range c.flows {
+		if other.Status != "waiting" && c.Now().Sub(other.started) > 2*flowLife {
+			delete(c.flows, state)
+		}
+	}
+	c.mu.Unlock()
+	// The browser still loads the last page, so the server stops a moment later, when no flow waits then.
+	time.AfterFunc(5*time.Second, c.stopIdle)
+	c.changed()
+}
+
+func (c *Connector) stopIdle() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, f := range c.flows {
+		if f.Status == "waiting" {
+			return
+		}
+	}
+	if c.server != nil {
+		_ = c.server.Close()
+		c.server = nil
+	}
+}
+
+func (c *Connector) changed() {
+	if c.OnChange != nil {
+		c.OnChange()
+	}
+}
+
+func (c *Connector) waiting(r *http.Request, service string) (*flow, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f, ok := c.flows[r.URL.Query().Get("state")]
+	if !ok || f.Service != service || f.Status != "waiting" {
+		return nil, false
+	}
+	return f, true
+}
+
+// githubStart sends the manifest of a new app to GitHub. GitHub takes a manifest only in a form that the browser
+// posts, so this page posts it.
+func (c *Connector) githubStart(w http.ResponseWriter, r *http.Request) {
+	f, ok := c.waiting(r, "github")
+	if !ok {
+		page(w, http.StatusNotFound, "This link is old", "Run munikey connect github again.")
+		return
+	}
+	name := "Munikey " + f.owner
+	if f.owner == "" {
+		name = "Munikey " + strings.ToLower(randomText(4))
+	}
+	manifest, _ := json.Marshal(map[string]any{
+		"name":            truncate(name, 34),
+		"url":             "https://github.com/munitoai/munikey",
+		"description":     "Just-in-time access for agents. Munikey mints short tokens of this app for the agents in your sandboxes, after your approval.",
+		"public":          false,
+		"redirect_url":    c.callback("/github/created"),
+		"setup_url":       c.callback("/github/installed"),
+		"hook_attributes": map[string]any{"url": "https://github.com/munitoai/munikey", "active": false},
+		"default_permissions": map[string]string{
+			"contents": "write", "pull_requests": "write", "issues": "write", "workflows": "write",
+			"actions": "read", "checks": "read", "statuses": "read", "metadata": "read",
+		},
+		"default_events": []string{},
+	})
+	action := c.GitHubWeb + "/settings/apps/new"
+	if f.owner != "" {
+		action = c.GitHubWeb + "/organizations/" + f.owner + "/settings/apps/new"
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = startPage.Execute(w, map[string]string{"Action": action + "?state=" + f.State, "Manifest": string(manifest)})
+}
+
+// githubCreated takes the new app and its key, then sends the person to install it.
+func (c *Connector) githubCreated(w http.ResponseWriter, r *http.Request) {
+	f, ok := c.waiting(r, "github")
+	if !ok {
+		page(w, http.StatusNotFound, "This link is old", "Run munikey connect github again.")
+		return
+	}
+	minter := github.NewMinter(c.GitHubAPI)
+	minter.HTTP = c.HTTP
+	app, err := minter.Convert(r.Context(), r.URL.Query().Get("code"))
+	if err != nil {
+		c.fail(w, f, err)
+		return
+	}
+	ref := c.SecretRef("github-app-" + app.Slug)
+	if err := c.Resolver.Set(r.Context(), ref, app.PEM); err != nil {
+		c.fail(w, f, fmt.Errorf("store the key of the app: %w", err))
+		return
+	}
+	c.mu.Lock()
+	f.github = &config.GitHubConnection{Owner: app.Owner.Login, AppID: app.ID, Slug: app.Slug, ClientID: app.ClientID,
+		PrivateKey: ref, Permissions: app.Permissions, API: c.GitHubAPI}
+	c.mu.Unlock()
+	http.Redirect(w, r, c.GitHubWeb+"/apps/"+app.Slug+"/installations/new?state="+f.State, http.StatusFound)
+}
+
+// githubInstalled reads the installation, lists its repositories with one token, and keeps the connection.
+func (c *Connector) githubInstalled(w http.ResponseWriter, r *http.Request) {
+	f, ok := c.waiting(r, "github")
+	if !ok {
+		f, ok = c.onlyGitHubFlow()
+	}
+	if !ok || f.github == nil {
+		page(w, http.StatusNotFound, "This link is old", "Run munikey connect github again.")
+		return
+	}
+	id, err := strconv.ParseInt(r.URL.Query().Get("installation_id"), 10, 64)
+	if err != nil {
+		c.fail(w, f, errors.New("GitHub gave no installation"))
+		return
+	}
+	conn := *f.github
+	key, err := c.Resolver.Get(r.Context(), conn.PrivateKey)
+	if err != nil {
+		c.fail(w, f, err)
+		return
+	}
+	minter := github.NewMinter(c.GitHubAPI)
+	minter.HTTP = c.HTTP
+	installation, err := minter.Installation(r.Context(), conn.ClientID, []byte(key), id)
+	if err != nil {
+		c.fail(w, f, err)
+		return
+	}
+	token, err := minter.Mint(r.Context(), conn.ClientID, []byte(key), id, nil, map[string]string{"metadata": "read"})
+	if err != nil {
+		c.fail(w, f, err)
+		return
+	}
+	repositories, err := minter.Repositories(r.Context(), token.Value)
+	_ = minter.Revoke(context.WithoutCancel(r.Context()), token.Value)
+	if err != nil {
+		c.fail(w, f, err)
+		return
+	}
+	conn.InstallationID, conn.Owner, conn.Repositories = id, installation.Account.Login, repositories
+	conn.All, conn.Connected = installation.Selection == "all", c.Now()
+	if installation.Permissions != nil {
+		conn.Permissions = installation.Permissions
+	}
+	if err := c.save(func(conns *config.Connections) { conns.GitHub = &conn }); err != nil {
+		c.fail(w, f, err)
+		return
+	}
+	detail := fmt.Sprintf("the app %s on %s, with %d repositories", conn.Slug, conn.Owner, len(repositories))
+	c.finish(f, detail, nil)
+	page(w, http.StatusOK, "Munikey is connected to GitHub", "Munikey uses "+detail+". You can close this tab.")
+}
+
+func (c *Connector) onlyGitHubFlow() (*flow, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var found *flow
+	for _, f := range c.flows {
+		if f.Service == "github" && f.Status == "waiting" && f.github != nil {
+			if found != nil {
+				return nil, false
+			}
+			found = f
+		}
+	}
+	return found, found != nil
+}
+
+// linearCallback trades the code for the sign-in, and keeps it in the Keychain.
+func (c *Connector) linearCallback(w http.ResponseWriter, r *http.Request) {
+	f, ok := c.waiting(r, "linear")
+	if !ok {
+		page(w, http.StatusNotFound, "This link is old", "Run munikey connect linear again.")
+		return
+	}
+	if problem := r.URL.Query().Get("error"); problem != "" {
+		c.fail(w, f, fmt.Errorf("Linear refused the sign-in: %s", problem))
+		return
+	}
+	set, err := f.oauth.Exchange(r.Context(), r.URL.Query().Get("code"), c.callback("/linear/callback"), f.verifier)
+	if err != nil {
+		c.fail(w, f, err)
+		return
+	}
+	conn := *f.linear
+	conn.Token, conn.Connected = c.SecretRef("linear-mcp"), c.Now()
+	if set.Scope != "" {
+		conn.Scopes = strings.Fields(strings.ReplaceAll(set.Scope, ",", " "))
+	}
+	data, _ := json.Marshal(set)
+	if err := c.Resolver.Set(r.Context(), conn.Token, string(data)); err != nil {
+		c.fail(w, f, fmt.Errorf("store the sign-in: %w", err))
+		return
+	}
+	if err := c.save(func(conns *config.Connections) { conns.Linear = &conn }); err != nil {
+		c.fail(w, f, err)
+		return
+	}
+	c.finish(f, "Linear's MCP server, with "+strings.Join(conn.Scopes, " and "), nil)
+	page(w, http.StatusOK, "Munikey is connected to Linear", "Agents reach Linear through Munikey. You can close this tab.")
+}
+
+func (c *Connector) save(change func(*config.Connections)) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	conns, err := config.LoadConnections(c.Path)
+	if err != nil {
+		return err
+	}
+	change(conns)
+	return conns.Save(c.Path)
+}
+
+func (c *Connector) fail(w http.ResponseWriter, f *flow, err error) {
+	c.finish(f, "", err)
+	page(w, http.StatusBadGateway, "Munikey could not connect", err.Error())
+}
+
+var startPage = template.Must(template.New("start").Parse(`<!doctype html>
+<html><head><meta charset="utf-8"><title>Munikey</title><style>` + pageStyle + `</style></head>
+<body><main><h1>Create your Munikey app</h1>
+<p>GitHub asks you to create the app, then to choose its repositories. The key of the app stays on this Mac.</p>
+<form id="f" method="post" action="{{.Action}}"><input type="hidden" name="manifest" value="{{.Manifest}}">
+<button type="submit">Continue to GitHub</button></form></main>
+<script>document.getElementById("f").submit()</script></body></html>`))
+
+var donePage = template.Must(template.New("done").Parse(`<!doctype html>
+<html><head><meta charset="utf-8"><title>Munikey</title><style>` + pageStyle + `</style></head>
+<body><main><h1>{{.Title}}</h1><p>{{.Text}}</p></main></body></html>`))
+
+const pageStyle = `body{font:16px -apple-system,system-ui,sans-serif;background:#f5f5f7;color:#1d1d1f;margin:0}
+main{max-width:520px;margin:15vh auto;background:#fff;border-radius:14px;padding:32px;box-shadow:0 1px 3px #0002}
+h1{font-size:22px;margin:0 0 12px}button{font:inherit;padding:8px 16px;border-radius:8px;border:0;background:#0071e3;color:#fff}
+@media (prefers-color-scheme:dark){body{background:#1d1d1f;color:#f5f5f7}main{background:#2c2c2e}}`
+
+func page(w http.ResponseWriter, status int, title, text string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = donePage.Execute(w, map[string]string{"Title": title, "Text": text})
+}
+
+func githubName(name string) bool {
+	if name == "" || len(name) > 39 || strings.HasPrefix(name, "-") || strings.HasSuffix(name, "-") {
+		return false
+	}
+	for _, r := range name {
+		if !(r == '-' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')) {
+			return false
+		}
+	}
+	return true
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.TrimSpace(s[:n])
+}
+
+func randomText(n int) string {
+	buf := make([]byte, n)
+	_, _ = rand.Read(buf)
+	return strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(buf))[:n]
+}
+
+func pkce() (verifier, challenge string) {
+	buf := make([]byte, 32)
+	_, _ = rand.Read(buf)
+	verifier = base64.RawURLEncoding.EncodeToString(buf)
+	sum := sha256.Sum256([]byte(verifier))
+	return verifier, base64.RawURLEncoding.EncodeToString(sum[:])
+}

@@ -22,6 +22,10 @@ final class BrokerModel {
     private(set) var profiles: [Profile] = []
     private(set) var profilesError: String?
     private(set) var audit: [AuditEvent] = []
+    private(set) var connections: [ConnectionInfo] = []
+    /// The service whose flow waits for the browser.
+    private(set) var connecting: String?
+    var connectError: String?
     /// The open questions, oldest first. The panel shows the first one.
     private(set) var approvals: [Approval] = []
     var lastError: String?
@@ -72,6 +76,9 @@ final class BrokerModel {
         switch event {
         case .grantsChanged:
             await refresh()
+        case .connectionsChanged:
+            await loadConnections()
+            await loadProfiles()
         case .approval(let approval):
             log.info("Got the question \(approval.id, privacy: .public)")
             if !approvals.contains(where: { $0.id == approval.id }) {
@@ -103,6 +110,46 @@ final class BrokerModel {
             profiles = []
             profilesError = error.localizedDescription
         }
+    }
+
+    func loadConnections() async {
+        connections = (try? await client.connections()) ?? []
+    }
+
+    /// Starts a flow, opens its page in the browser, and waits until the person finishes it there.
+    func connect(service: String, owner: String? = nil) async {
+        connectError = nil
+        connecting = service
+        defer { connecting = nil }
+        do {
+            var flow = try await client.connect(ConnectRequest(service: service, owner: owner?.isEmpty == false ? owner : nil))
+            if let url = flow.url.flatMap(URL.init(string:)) {
+                NSWorkspace.shared.open(url)
+            }
+            while flow.isWaiting {
+                try await Task.sleep(for: .seconds(1))
+                flow = try await client.flow(state: flow.state)
+            }
+            if let error = flow.error {
+                connectError = error
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            connectError = error.localizedDescription
+        }
+        await loadConnections()
+        await loadProfiles()
+    }
+
+    func disconnect(service: String) async {
+        do {
+            try await client.disconnect(service: service)
+        } catch {
+            connectError = error.localizedDescription
+        }
+        await loadConnections()
+        await loadProfiles()
     }
 
     func loadAudit() async {

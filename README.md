@@ -125,32 +125,32 @@ the one for its architecture into `~/.munikey/bin`.
 
 ## Set up
 
-1. Copy [examples/munikey.toml](examples/munikey.toml) to `~/.config/munikey/munikey.toml`, and edit the profiles.
-2. For GitHub, create a GitHub App with the permissions that your profiles need, and install it on your repositories.
-   Store its private key in the Keychain:
+Connect your accounts once, in the app (**Settings > Connections**) or in a terminal. You create no app by hand,
+and you copy no key.
 
-   ```bash
-   munikey store keychain:munikey/github-app-key < my-app.private-key.pem
-   ```
+```bash
+munikey connect github              # or: munikey connect github --org acme
+munikey connect linear
+```
 
-3. For Linear, create an OAuth application in Linear, with the callback `http://127.0.0.1:8721/callback`. Then sign in
-   once:
+- **GitHub:** Munikey makes a GitHub App of your own. In the browser, you click **Create GitHub App**, then you choose
+  the repositories and click **Install**. GitHub gives the key of the app to Munikey, which keeps it in your Keychain.
+  No server of Munito holds a key, so each token that Munikey mints stays narrow and yours.
+- **Linear:** Munikey registers itself at Linear's MCP server, and you approve it once. No Linear app is needed.
 
-   ```bash
-   munikey login linear --profile dev
-   ```
+With no file of profiles, the profile `dev` gives each connected account: GitHub, with the egress proxy and a lease of
+one hour, and Linear through MCP. `munikey connections` shows what is connected, and `munikey disconnect` deletes it.
 
-4. Check each source. `--mint` also mints one GitHub token and revokes it at once.
-
-   ```bash
-   munikey check --mint
-   ```
+For more than one profile, write `~/.config/munikey/munikey.toml` from [examples/munikey.toml](examples/munikey.toml).
+An empty `github` or `linear` section uses the connection. A profile can also name an app, a key or a static token of
+its own, and `munikey login linear --profile NAME` signs in with a Linear OAuth app of your own, which can act as an
+app user. `munikey check --mint` reads each source, and mints one GitHub token and revokes it at once.
 
 ## Use
 
 ```bash
 # One sandbox, after one approval. The target is an SSH destination or a host of your SSH config.
-munikey grant start --profile dev --target my-sandbox --for 8h
+munikey grant start --target my-sandbox --for 8h
 
 # All sandboxes, after one approval. Then attach each sandbox with no prompt.
 munikey grant start --profile dev --all --for 24h
@@ -161,18 +161,19 @@ munikey grant revoke g_abcd1234
 munikey audit
 ```
 
-The Munikey service starts in the background at the first command. With the app open, the app asks you, with Touch ID.
-Without it, a command in a terminal asks you there, and a command with no terminal, such as a step of an ADE, shows a
-dialog on macOS, or zenity on Linux.
+`--profile` is necessary only when there is more than one profile. The Munikey service starts in the background at the
+first command. With the app open, the app asks you, with Touch ID. Without it, a command in a terminal asks you there,
+and a command with no terminal, such as a step of an ADE, shows a dialog on macOS, or zenity on Linux.
 
-In the sandbox:
+In the sandbox, nothing needs setup. When a grant gives Linear, Munikey adds the MCP server `linear` to Claude Code,
+Codex, Cursor and Gemini CLI, where the agent has no server of that name, and removes it when the grant ends.
 
 ```bash
 git push                                                    # the credential helper asks Munikey
 gh pr list                                                  # with egress: the proxy adds the token
 munikey-client exec --github-env GH_TOKEN -- gh pr list     # without egress
 munikey-client exec --secret OPENAI_API_KEY -- python eval.py
-claude mcp add linear -- ~/.munikey/bin/munikey-client mcp linear   # stdio, no password
+munikey-client mcp linear                                   # the MCP server over stdio, for another agent
 munikey-client status
 ```
 
