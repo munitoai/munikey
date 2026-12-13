@@ -17,7 +17,11 @@ profile, for a limited time, after one approval.
 - **A credential that enters a sandbox is short and narrow** where the service allows it. A GitHub token carries only
   the repositories and permissions of the profile, and GitHub ends it after one hour.
 - **A grant ends**: at its end time, when you revoke it, or when its sandbox detaches. Munikey then revokes each
-  lease that it gave, where the service can revoke it.
+  lease that it gave, where the service can revoke it, and the client daemon drops each credential of the grant.
+- **No token is written to a disk in the sandbox.** The client daemon keeps each token and lease in its memory.
+- **The egress proxy trusts no one by default.** Only a process with the variables of `munikey-client env` trusts its
+  CA, and Munikey never changes the trust store of the system. The proxy opens only the connections to the hosts of
+  the rules, and checks each host with the system roots.
 - **The channel is end-to-end encrypted.** Each attachment has its own pair of certificates, and each side accepts
   only the certificate of the other. An SSH server that ends SSH at its edge sees only encrypted bytes.
 - **The audit trail stays on your machine**, and holds no credential.
@@ -31,6 +35,11 @@ profile, for a limited time, after one approval.
 - **The provider of a sandbox controls the VM**, and can read its memory.
 - **A static credential, once given to a command, can be copied.** Munikey marks static credentials as weaker,
   and never gives one as a lease.
+- **The sandbox user can read what the client daemon holds**: the credentials of the grant in its memory, and the
+  key of the CA of the egress proxy in `~/.munikey`. Root can too. Egress keeps a credential out of the agent's
+  environment and transcripts, not out of reach of that user.
+- **The MCP endpoint at 127.0.0.1:8719 has no password.** Another user of the sandbox can call it. The egress proxy
+  asks for a password that only the sandbox user can read.
 - **A process of your own account can reach the control socket of Munikey**, as it can read your files. The approval
   with Touch ID proves that you are there. It is not a wall against software that already runs as you.
 

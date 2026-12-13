@@ -1,5 +1,6 @@
-// Package client is the program in the sandbox. Tools and agents ask it for credentials, and it asks the broker
-// through the forwarded socket. While the broker is away, it uses a lease that the broker gave, until the lease ends.
+// Package client is the program in the sandbox. Its daemon asks the broker for credentials through the forwarded
+// socket, and keeps them in memory. Tools get them from the daemon, or the proxy of the daemon adds them to requests.
+// While the broker is away, the daemon uses a lease that the broker gave, until the lease ends.
 package client
 
 import (
@@ -24,6 +25,12 @@ var Version = "dev"
 
 // ErrAway says that the broker is not reachable now.
 var ErrAway = errors.New("Munikey is not reachable: the grant may have ended, or the person's machine sleeps")
+
+// Credentials gives the credentials of the grant: the daemon of the sandbox, or the broker itself.
+type Credentials interface {
+	Token(ctx context.Context, service, repository string) (wire.TokenResponse, error)
+	Secret(ctx context.Context, name string) (string, error)
+}
 
 // Client talks to the broker of the current grant.
 type Client struct {
@@ -71,22 +78,13 @@ func Open(dir string) (*Client, error) {
 // URL is the address of a broker path through the channel.
 func URL(path string) string { return "https://" + channel.ServerName + path }
 
-// Token returns a token of a service. It uses a lease while the broker is away.
+// Token asks the broker for a token of a service.
 func (c *Client) Token(ctx context.Context, service, repository string) (wire.TokenResponse, error) {
 	var token wire.TokenResponse
-	err := c.post(ctx, "/v1/token", wire.TokenRequest{Service: service, Repository: repository}, &token)
-	if err == nil {
-		if token.Lease {
-			c.saveLease(service, token)
-		}
-		return token, nil
+	if err := c.post(ctx, "/v1/token", wire.TokenRequest{Service: service, Repository: repository}, &token); err != nil {
+		return wire.TokenResponse{}, err
 	}
-	if errors.Is(err, ErrAway) {
-		if lease, ok := c.Lease(service); ok {
-			return lease, nil
-		}
-	}
-	return wire.TokenResponse{}, err
+	return token, nil
 }
 
 // Secret returns one static secret. A secret is never a lease, so it needs the broker.
@@ -137,63 +135,12 @@ func (c *Client) post(ctx context.Context, path string, body, out any) error {
 		if problem.Error == "" {
 			problem.Error = http.StatusText(resp.StatusCode)
 		}
-		return fmt.Errorf("munikey refused: %s", problem.Error)
+		return Refused(problem.Error)
 	}
 	return json.Unmarshal(data, out)
 }
 
-type leases map[string]wire.TokenResponse
+// Refused is a refusal of the broker. It names a rule of the grant, and no credential.
+type Refused string
 
-func (c *Client) loadLeases() leases {
-	data, err := os.ReadFile(filepath.Join(c.Dir, wire.LeaseName))
-	if err != nil {
-		return leases{}
-	}
-	var l leases
-	if json.Unmarshal(data, &l) != nil {
-		return leases{}
-	}
-	return l
-}
-
-func (c *Client) saveLease(service string, token wire.TokenResponse) {
-	l := c.loadLeases()
-	l[service] = token
-	data, _ := json.Marshal(l)
-	tmp := filepath.Join(c.Dir, wire.LeaseName+".tmp")
-	if os.WriteFile(tmp, data, 0o600) == nil {
-		_ = os.Rename(tmp, filepath.Join(c.Dir, wire.LeaseName))
-	}
-}
-
-// KeepLease gets a new lease of a service whose profile chose a lease, when the one it has ends within 30 minutes.
-func (c *Client) KeepLease(ctx context.Context, service string) {
-	away := ""
-	switch s := c.Grant.Services; service {
-	case "github":
-		if s.GitHub != nil {
-			away = s.GitHub.Away
-		}
-	case "linear":
-		if s.Linear != nil {
-			away = s.Linear.Away
-		}
-	}
-	if away != "lease" {
-		return
-	}
-	if lease, ok := c.Lease(service); ok && (lease.ExpiresAt.IsZero() || c.Now().Add(30*time.Minute).Before(lease.ExpiresAt)) {
-		return
-	}
-	_, _ = c.Token(ctx, service, "")
-}
-
-// Lease returns a lease of the service that lives at least one more minute, and never past the grant.
-func (c *Client) Lease(service string) (wire.TokenResponse, bool) {
-	lease, ok := c.loadLeases()[service]
-	now := c.Now().Add(time.Minute)
-	if !ok || lease.Token == "" || now.After(c.Grant.Expires) || (!lease.ExpiresAt.IsZero() && now.After(lease.ExpiresAt)) {
-		return wire.TokenResponse{}, false
-	}
-	return lease, true
-}
+func (r Refused) Error() string { return "munikey refused: " + string(r) }

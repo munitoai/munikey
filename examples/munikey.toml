@@ -13,6 +13,9 @@
 [profiles.dev]
 # The longest grant that this profile allows. A grant without --for lasts 8 hours, or less.
 max_grant = "24h"
+# The egress proxy in the sandbox adds the credentials to the HTTPS requests of each new shell: GitHub, and the
+# hosts of the http rules below. The agent then needs no setup, and holds only placeholders.
+egress = true
 
 # GitHub: tokens of a GitHub App installation, cut to these repositories and permissions, which end after one hour.
 [profiles.dev.github]
@@ -39,3 +42,9 @@ away = "lease"
 # Static secrets reach one command at a time, through `munikey-client exec --secret NAME`. They are never a lease.
 [profiles.dev.secrets]
 OPENAI_API_KEY = "infisical:/agents/OPENAI_API_KEY"
+
+# With egress, a rule sets one header on each request to one host. OPENAI_API_KEY in the sandbox holds a placeholder.
+[[profiles.dev.http]]
+host = "api.openai.com"
+header = "Authorization"
+value = "Bearer {secret:OPENAI_API_KEY}"
