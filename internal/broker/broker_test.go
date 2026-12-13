@@ -229,11 +229,14 @@ repositories = ["acme/app"]
 permissions = { contents = "write" }
 away = "lease"
 api = %[2]q
-[profiles.dev.linear]
+[profiles.dev.mcp.linear]
+url = "%[4]s/mcp"
 client_id = "lin-client"
 token = "file:%[3]s"
-mcp = "%[4]s/mcp"
-api = %[4]q
+authorize = "%[4]s/oauth/authorize"
+token_url = "%[4]s/oauth/token"
+revoke_url = "%[4]s/oauth/revoke"
+authorize_params = { actor = "app" }
 deny_tools = ["delete_*"]
 away = "lease"
 [profiles.dev.secrets]
@@ -326,7 +329,7 @@ func TestAGrantGivesItsProfileAndOnlyItsProfileThroughTheTunnel(t *testing.T) {
 	if _, err := c.Secret(ctx, "BAR"); err == nil {
 		t.Fatal("a secret outside the profile")
 	}
-	if _, err := c.Token(ctx, "linear", ""); err != nil {
+	if _, err := c.Token(ctx, wire.MCPService("linear"), ""); err != nil {
 		t.Fatalf("a linear lease: %v", err)
 	}
 	config, _ := exec.Command("git", "config", "--file", filepath.Join(r.remote.home("sbx-1"), ".gitconfig"),
@@ -564,9 +567,15 @@ func TestTheDaemonKeepsLeasesInMemoryAndStopsTheRestWhileTheMachineSleeps(t *tes
 	if _, err := d.Token(ctx, "github", "acme/secret-plans"); err == nil || !strings.Contains(err.Error(), "no access") {
 		t.Fatalf("another repository: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(c.Dir, "lease.json")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("a lease on disk: %v", err)
-	}
+	// No file of the sandbox holds the lease: the daemon keeps it in memory.
+	_ = filepath.WalkDir(r.remote.home("sbx-d"), func(path string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			if data, _ := os.ReadFile(path); strings.Contains(string(data), lease.Token) {
+				t.Errorf("%s holds the lease", path)
+			}
+		}
+		return nil
+	})
 
 	// The machine sleeps. Once the broker misses its 30 seconds, the lease still works, and the secret stops.
 	r.remote.sleep("sbx-d")

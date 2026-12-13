@@ -20,9 +20,16 @@ installation_id = 42
 repositories = ["munitoai/munikey", "monorepo"]
 permissions = { contents = "write", pull_requests = "write" }
 
-[profiles.dev.linear]
+# An OAuth app of Linear's API of the person's own, which acts as an app user.
+[profiles.dev.mcp.linear]
+url = "https://mcp.linear.app/mcp"
 client_id = "linear-client"
 token = "keychain:munikey/linear-dev"
+authorize = "https://linear.app/oauth/authorize"
+token_url = "https://api.linear.app/oauth/token"
+revoke_url = "https://api.linear.app/oauth/revoke"
+scopes = ["read", "issues:create", "comments:create"]
+authorize_params = { actor = "app" }
 deny_tools = ["delete_*"]
 away = "lease"
 
@@ -42,9 +49,8 @@ func TestAFullProfileGetsItsDefaults(t *testing.T) {
 	if p.MaxGrant.Duration != 24*time.Hour || p.GitHub.Away != AwayTunnel || p.GitHub.API != "https://api.github.com" {
 		t.Fatalf("defaults: %+v %+v", p.MaxGrant, p.GitHub)
 	}
-	// The older section [profiles.dev.linear] reads as mcp.linear, with an OAuth app of Linear's API.
 	l := p.MCP["linear"]
-	if l == nil || p.Linear != nil || l.Params["actor"] != "app" || l.URL != LinearMCP || l.Away != AwayLease ||
+	if l == nil || l.Params["actor"] != "app" || l.URL != LinearMCP || l.Away != AwayLease || l.Callback != "http://127.0.0.1:8721/callback" ||
 		l.TokenURL != "https://api.linear.app/oauth/token" || l.Resource != "" || l.Detail() != "as the app user" {
 		t.Fatalf("linear defaults: %+v", l)
 	}
@@ -215,7 +221,7 @@ func TestWithNoFileTheConnectionsMakeTheProfileDev(t *testing.T) {
 	p, _ := cfg.Profile("dev")
 	// The default permissions stop at what the app has: it can only read the code.
 	if p.GitHub.Away != AwayLease || !p.Egress || len(p.GitHub.Repositories) != 0 || p.GitHub.Permissions["contents"] != "read" ||
-		p.GitHub.Permissions["issues"] != "write" || p.GitHub.Permissions["pull_requests"] != "" || p.Linear != nil {
+		p.GitHub.Permissions["issues"] != "write" || p.GitHub.Permissions["pull_requests"] != "" || len(p.MCP) != 0 {
 		t.Fatalf("the profile dev: %+v", p.GitHub)
 	}
 	if !strings.Contains(p.Summary(), "GitHub acme/app") {
@@ -223,17 +229,11 @@ func TestWithNoFileTheConnectionsMakeTheProfileDev(t *testing.T) {
 	}
 }
 
-func TestAnyMCPServerComesFromItsConnectionAndAnOlderFileStillReads(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "munikey.toml")
-	// A file of the first release kept the sign-in of Linear under "linear", with the address under "mcp".
-	_ = os.WriteFile(ConnectionsPath(file), []byte(`{"linear":{"client_id":"dcr-1","token":"keychain:munikey/linear-mcp",
-		"mcp":"https://mcp.linear.app/mcp","authorize":"https://mcp.linear.app/authorize","token_url":"https://mcp.linear.app/token",
-		"resource":"https://mcp.linear.app/mcp","scopes":["read","write"]}}`), 0o600)
-	conns, err := LoadConnections(ConnectionsPath(file))
-	if err != nil || conns.MCP["linear"] == nil || conns.MCP["linear"].URL != LinearMCP || conns.Linear != nil {
-		t.Fatalf("an older file: %+v %v", conns, err)
-	}
+func TestAnyMCPServerComesFromItsConnection(t *testing.T) {
+	conns := &Connections{MCP: map[string]*MCPConnection{}}
+	conns.MCP["linear"] = &MCPConnection{ClientID: "dcr-1", Token: "keychain:munikey/mcp-linear", URL: LinearMCP,
+		Authorize: "https://mcp.linear.app/authorize", TokenURL: "https://mcp.linear.app/token", Resource: LinearMCP,
+		Scopes: []string{"read", "write"}}
 	conns.MCP["notion"] = &MCPConnection{ClientID: "n-1", Token: "keychain:munikey/mcp-notion", URL: "https://mcp.notion.com/mcp",
 		Authorize: "https://mcp.notion.com/authorize", TokenURL: "https://mcp.notion.com/token", Resource: "https://mcp.notion.com/mcp"}
 	cfg, err := ParseWith(`

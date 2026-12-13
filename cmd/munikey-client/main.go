@@ -125,7 +125,6 @@ func execCommand(ctx context.Context, dir string, args []string) error {
 	opts := client.ExecOptions{Secrets: secretFlags{}, MCPEnv: secretFlags{}}
 	fs.StringVar(&opts.GitHubEnv, "github-env", "", "put a GitHub token in this variable, such as GH_TOKEN")
 	fs.Var(secretFlags(opts.MCPEnv), "mcp-env", "put the lease of an MCP server in a variable: ENV=NAME")
-	fs.Func("linear-env", "put the lease of Linear in this variable", func(v string) error { opts.MCPEnv[v] = "linear"; return nil })
 	fs.Var(secretFlags(opts.Secrets), "secret", "put a secret of the profile in a variable: NAME, or ENV=NAME")
 	if err := fs.Parse(args); err != nil {
 		return err

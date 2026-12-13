@@ -18,8 +18,6 @@ type Connections struct {
 	MCP    map[string]*MCPConnection `json:"mcp,omitempty"`
 	// Keys are API keys by the name of their variable, such as OPENAI_API_KEY. Each one has the rule of its host.
 	Keys map[string]*KeyConnection `json:"keys,omitempty"`
-	// Linear is where an older file kept the sign-in of Linear's MCP server. Munikey reads it as MCP["linear"].
-	Linear *MCPConnection `json:"linear,omitempty"`
 }
 
 // GitHubConnection is a GitHub App that the person made with one click, and its installation.
@@ -44,7 +42,6 @@ type MCPConnection struct {
 	ClientID  string    `json:"client_id"`
 	Token     string    `json:"token"`
 	URL       string    `json:"url"`
-	OldURL    string    `json:"mcp,omitempty"`
 	Authorize string    `json:"authorize"`
 	TokenURL  string    `json:"token_url"`
 	RevokeURL string    `json:"revoke_url,omitempty"`
@@ -93,20 +90,6 @@ func LoadConnections(path string) (*Connections, error) {
 	var c Connections
 	if err := json.Unmarshal(data, &c); err != nil {
 		return nil, err
-	}
-	if c.Linear != nil {
-		if c.MCP == nil {
-			c.MCP = map[string]*MCPConnection{}
-		}
-		if c.MCP["linear"] == nil {
-			c.MCP["linear"] = c.Linear
-		}
-		c.Linear = nil
-	}
-	for _, m := range c.MCP {
-		if m.URL == "" {
-			m.URL, m.OldURL = m.OldURL, ""
-		}
 	}
 	return &c, nil
 }
