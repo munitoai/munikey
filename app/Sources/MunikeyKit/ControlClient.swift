@@ -44,6 +44,27 @@ public struct ControlClient: Sendable {
         try await call("POST", "/v1/keys", body: try JSON.encoder.encode(request))
     }
 
+    public func profileFile() async throws -> ProfileFile { try await get("/v1/profiles/edit") }
+
+    /// Saves a profile: a new one when `original` is nil.
+    public func saveProfile(_ profile: ProfileEdit, original: String?) async throws -> ProfileFile {
+        let body = try JSON.encoder.encode(profile)
+        if let original {
+            return try await call("PUT", "/v1/profiles/edit/\(original)", body: body)
+        }
+        return try await call("POST", "/v1/profiles/edit", body: body)
+    }
+
+    public func deleteProfile(_ name: String) async throws {
+        let _: ProfileFile = try await call("DELETE", "/v1/profiles/edit/\(name)")
+    }
+
+    /// Makes sure the file of the profiles exists, and gives its path.
+    public func profilesFilePath() async throws -> String {
+        let answer: [String: String] = try await call("POST", "/v1/profiles/file")
+        return answer["path"] ?? ""
+    }
+
     /// Stops the service. It refuses while a grant is open.
     public func quit() async throws {
         let _: Empty = try await call("POST", "/v1/quit")
@@ -91,6 +112,7 @@ public struct ControlClient: Sendable {
         case "approval_closed": return .approvalClosed(wire.id ?? "")
         case "grants": return .grantsChanged
         case "connections": return .connectionsChanged
+        case "profiles": return .profilesChanged
         default: return .unknown(wire.type)
         }
     }

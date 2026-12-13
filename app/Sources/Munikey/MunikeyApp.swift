@@ -17,6 +17,13 @@ struct MunikeyApp: App {
     private let loginItem = LoginItem.shared
     private let command = CommandTool.shared
 
+    init() {
+        // The preview windows open with the first scene, so the sample data comes before them.
+        if Preview.kind != nil {
+            BrokerModel.shared.loadPreview()
+        }
+    }
+
     var body: some Scene {
         MenuBarExtra {
             MenuContent()
@@ -66,8 +73,8 @@ struct MunikeyApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
+            DockPresence.start()
             if Preview.kind != nil {
-                BrokerModel.shared.loadPreview()
                 NSApp.activate()
                 return
             }

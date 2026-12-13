@@ -162,6 +162,7 @@ func TestConnectMakesTheAppsAndAGrantNeedsNoFile(t *testing.T) {
 	conn := NewConnector(r.d.Home, r.d.ConfigPath)
 	conn.Address, conn.GitHubWeb, conn.GitHubAPI = freeAddress(t), ghServer.URL, ghServer.URL
 	conn.SecretRef = func(name string) string { return "file:" + filepath.Join(dir, "secrets", name) }
+	conn.MunitoAuth = filepath.Join(dir, "no-munito-login")
 	r.d.Connector = conn
 	r.d.init()
 	if profiles, err := r.d.Profiles(); err != nil || len(profiles) != 0 {
@@ -271,6 +272,7 @@ func TestAnAPIKeyGoesToTheKeychainAndItsRuleToTheProfile(t *testing.T) {
 	dir := t.TempDir()
 	conn := NewConnector(dir, filepath.Join(dir, "munikey.toml"))
 	conn.SecretRef = func(name string) string { return "file:" + filepath.Join(dir, "secrets", name) }
+	conn.MunitoAuth = filepath.Join(dir, "no-munito-login")
 	ctx := context.Background()
 	if _, err := conn.AddKey(ctx, KeyRequest{Preset: "openai", Key: " sk-the-key\n"}); err != nil {
 		t.Fatal(err)
@@ -316,5 +318,30 @@ func TestAnAPIKeyGoesToTheKeychainAndItsRuleToTheProfile(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "secrets", "key-OPENAI_API_KEY")); !os.IsNotExist(err) {
 		t.Fatalf("the key stayed: %v", err)
+	}
+}
+
+func TestTheKeyOfMunitoLoginIsOneClickAway(t *testing.T) {
+	dir := t.TempDir()
+	conn := NewConnector(dir, filepath.Join(dir, "munikey.toml"))
+	conn.SecretRef = func(name string) string { return "file:" + filepath.Join(dir, "secrets", name) }
+	conn.MunitoAuth = filepath.Join(dir, "auth.json")
+	if views, _ := conn.Connections(); len(views) != 1 {
+		t.Fatalf("with no munito login: %+v", views)
+	}
+	_ = os.WriteFile(conn.MunitoAuth, []byte(`{"apiKey":"mk-saved","host":"https://api.munito.ai"}`), 0o600)
+	views, _ := conn.Connections()
+	if len(views) != 2 || views[1].Suggestion != "munito-login" || views[1].Connected || views[1].Host != "api.munito.ai" {
+		t.Fatalf("the suggestion: %+v", views)
+	}
+	if _, err := conn.AddKey(context.Background(), KeyRequest{Preset: "munito", From: "munito-login"}); err != nil {
+		t.Fatal(err)
+	}
+	if stored, _ := os.ReadFile(filepath.Join(dir, "secrets", "key-MUNITO_API_KEY")); string(stored) != "mk-saved" {
+		t.Fatalf("the stored key %q", stored)
+	}
+	views, _ = conn.Connections()
+	if len(views) != 2 || !views[1].Connected || views[1].Title != "Munito" || views[1].Suggestion != "" {
+		t.Fatalf("after the click: %+v", views)
 	}
 }

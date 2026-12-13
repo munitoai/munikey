@@ -153,7 +153,7 @@ func (p *Profile) connect(c *Connections) {
 		// With no repositories of its own, a profile gets each repository of the installation. GitHub then mints
 		// for the installation as the person keeps it, also after the person adds a repository there.
 		if len(g.Repositories) == 0 {
-			g.Owner, g.Installed = conn.Owner, append([]string{}, conn.Repositories...)
+			g.Owner, g.Installed, g.AllInstalled = conn.Owner, append([]string{}, conn.Repositories...), conn.All
 		}
 		if len(g.Permissions) == 0 {
 			g.Permissions = map[string]string{}

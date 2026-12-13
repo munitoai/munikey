@@ -12,14 +12,7 @@ struct MenuContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Munikey").font(.headline)
-                Spacer()
-                status
-            }
-            .padding(.horizontal, 10)
-            .padding(.top, 6)
-            .padding(.bottom, 6)
+            MenuTitleRow(status: status) { showWindows() }
             content
             MenuDivider()
             commands
@@ -30,6 +23,20 @@ struct MenuContent: View {
             await model.refresh()
             await model.loadConnections()
         }
+    }
+
+    /// Brings the open windows of the app to the front, or opens Settings when none is open.
+    private func showWindows() {
+        let windows = NSApp.windows.filter(DockPresence.isAppWindow)
+        if windows.isEmpty {
+            if model.isSetUp {
+                openSettings()
+            } else {
+                openWindow(id: WindowID.welcome)
+            }
+        }
+        NSApp.activate()
+        windows.forEach { $0.makeKeyAndOrderFront(nil) }
     }
 
     @ViewBuilder
@@ -108,6 +115,31 @@ struct MenuContent: View {
         MenuItem(title: String(localized: "Quit Munikey"), shortcut: "Q") {
             NSApp.terminate(nil)
         }
+    }
+}
+
+/// The first row of the menu: the name of the app and its state. A click brings the windows of the app forward.
+struct MenuTitleRow<Status: View>: View {
+    let status: Status
+    let action: () -> Void
+    @ViewState private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Munikey").font(.headline)
+                Spacer()
+                status
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .contentShape(.rect)
+            .background(hovering ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(Text("Show Munikey"))
+        .accessibilityLabel(Text("Show Munikey"))
     }
 }
 

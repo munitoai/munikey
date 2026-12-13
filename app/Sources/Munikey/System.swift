@@ -120,19 +120,8 @@ enum Files {
     static var configURL: URL { URL(fileURLWithPath: ControlClient.defaultConfigPath) }
     static var auditURL: URL { ControlClient.home.appendingPathComponent("audit.jsonl") }
 
-    /// Opens the profiles. When the file does not exist, it starts from the example that the app carries.
-    static func openConfig() throws {
-        let url = configURL
-        let files = FileManager.default
-        if !files.fileExists(atPath: url.path) {
-            try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
-                                      attributes: [.posixPermissions: 0o700])
-            if let example = Bundle.main.url(forResource: "munikey", withExtension: "toml") {
-                try files.copyItem(at: example, to: url)
-            } else {
-                files.createFile(atPath: url.path, contents: Data(), attributes: [.posixPermissions: 0o600])
-            }
-        }
+    /// Opens a file in the app that the person chose for it, or in TextEdit.
+    static func open(_ url: URL) {
         if !NSWorkspace.shared.open(url), let textEdit = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") {
             NSWorkspace.shared.open([url], withApplicationAt: textEdit, configuration: NSWorkspace.OpenConfiguration())
         }

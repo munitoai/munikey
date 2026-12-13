@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -258,5 +259,95 @@ away = "lease"
 	}
 	if _, err := ParseWith("[profiles.x.mcp.Bad_Name]\n", conns); err == nil {
 		t.Fatal("a bad name")
+	}
+}
+
+func TestTheAppEditsAProfileAndKeepsWhatItDoesNotEdit(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "munikey.toml")
+	conns := &Connections{
+		GitHub: &GitHubConnection{Owner: "acme", ClientID: "Iv1", PrivateKey: "keychain:munikey/k", InstallationID: 7, All: true,
+			Permissions: map[string]string{"contents": "write", "pull_requests": "write", "issues": "write", "metadata": "read"}},
+		MCP: map[string]*MCPConnection{"linear": {ClientID: "dcr-1", Token: "keychain:munikey/mcp-linear", URL: LinearMCP,
+			Authorize: "https://mcp.linear.app/authorize", TokenURL: "https://mcp.linear.app/token", Resource: LinearMCP}},
+		Keys: map[string]*KeyConnection{"MUNITO_API_KEY": {Secret: "keychain:munikey/key-MUNITO_API_KEY", Host: "api.munito.ai",
+			Header: "Authorization", Value: "Bearer {secret:MUNITO_API_KEY}"}},
+	}
+	if err := conns.Save(ConnectionsPath(file)); err != nil {
+		t.Fatal(err)
+	}
+
+	// With no file, the app edits the profile dev of the connections, and the save writes the file.
+	cfg, exists, err := LoadRaw(file)
+	if err != nil || exists || len(cfg.Edits()) != 1 || cfg.Edits()[0].Name != "dev" {
+		t.Fatalf("no file: %+v %v %v", cfg, exists, err)
+	}
+	edit := cfg.Edits()[0]
+	edit.Name, edit.MaxGrant = "work", "4h"
+	edit.GitHub = &GitHubEdit{Repositories: []string{"acme/app"}, Permissions: map[string]string{"contents": "read"}, Away: AwayTunnel}
+	edit.MCP["linear"].DenyTools = []string{"delete_*"}
+	if err := cfg.Apply("dev", edit); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Save(file); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := loaded.Profile("work")
+	if err != nil || p.MaxGrant.Duration != 4*time.Hour || p.GitHub.Repositories[0] != "acme/app" || p.GitHub.Permissions["contents"] != "read" ||
+		p.MCP["linear"].DenyTools[0] != "delete_*" || p.Secrets["MUNITO_API_KEY"] == "" || !slices.Contains(p.EgressHosts(), "api.munito.ai") {
+		t.Fatalf("after the edit: %+v %v", p, err)
+	}
+	if views := p.Services(); views[len(views)-2].Title != "Munito" || views[len(views)-2].Host != "api.munito.ai" {
+		t.Fatalf("the key row: %+v", views)
+	}
+	written, _ := os.ReadFile(file)
+	if strings.Contains(string(written), "client_id") || strings.Contains(string(written), "Iv1") {
+		t.Fatalf("the file holds what the connections fill in:\n%s", written)
+	}
+
+	// A part that the app does not edit stays: a secret of the file and its rule.
+	text := string(written) + "\n[profiles.work.secrets]\nFOO = \"env:FOO\"\n\n[[profiles.work.http]]\nhost = \"api.example.com\"\nheader = \"X-Key\"\nvalue = \"{secret:FOO}\"\n"
+	_ = os.WriteFile(file, []byte(text), 0o600)
+	cfg, _, _ = LoadRaw(file)
+	edit = cfg.Edits()[0]
+	if len(edit.Custom) != 2 {
+		t.Fatalf("custom %v", edit.Custom)
+	}
+	edit.MaxGrant = "2h"
+	if err := cfg.Apply("work", edit); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Save(file); err != nil {
+		t.Fatal(err)
+	}
+	written, _ = os.ReadFile(file)
+	if !strings.Contains(string(written), `FOO = "env:FOO"`) || !strings.Contains(string(written), "api.example.com") {
+		t.Fatalf("the edit lost a part of the file:\n%s", written)
+	}
+
+	// A key that is not connected fails the check, and the file stays.
+	edit.Keys = append(edit.Keys, "OPENAI_API_KEY")
+	_ = cfg.Apply("work", edit)
+	if err := cfg.Save(file); err == nil || !strings.Contains(err.Error(), "OPENAI_API_KEY") {
+		t.Fatalf("a key that is not connected: %v", err)
+	}
+	if after, _ := os.ReadFile(file); string(after) != string(written) {
+		t.Fatal("a failed save changed the file")
+	}
+	if err := cfg.Apply("", ProfileEdit{Name: "Bad Name"}); err == nil {
+		t.Fatal("a bad name")
+	}
+
+	// Without its last profile, the file goes, and the profile dev of the connections applies again.
+	delete(cfg.Profiles, "work")
+	if err := cfg.Save(file); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("the file stayed: %v", err)
 	}
 }

@@ -28,49 +28,49 @@ const (
 
 // Config is the whole file, by default at ~/.config/munikey/munikey.toml.
 type Config struct {
-	Infisical *Infisical          `toml:"infisical"`
-	Client    Client              `toml:"client"`
-	Profiles  map[string]*Profile `toml:"profiles"`
+	Infisical *Infisical          `toml:"infisical,omitempty"`
+	Client    Client              `toml:"client,omitempty"`
+	Profiles  map[string]*Profile `toml:"profiles,omitempty"`
 	// Connections fill each empty github and linear section. With connections and no file, a profile "dev" uses them.
 	Connections *Connections `toml:"-"`
 }
 
 // Infisical is the project that `infisical:` references read from.
 type Infisical struct {
-	Site         string `toml:"site"`
-	Project      string `toml:"project"`
-	Environment  string `toml:"environment"`
-	ClientID     string `toml:"client_id"`
-	ClientSecret string `toml:"client_secret"`
+	Site         string `toml:"site,omitempty"`
+	Project      string `toml:"project,omitempty"`
+	Environment  string `toml:"environment,omitempty"`
+	ClientID     string `toml:"client_id,omitempty"`
+	ClientSecret string `toml:"client_secret,omitempty"`
 }
 
 // Client names the sandbox client binaries that the broker copies into a sandbox that has none.
 type Client struct {
-	LinuxAmd64 string `toml:"linux_amd64"`
-	LinuxArm64 string `toml:"linux_arm64"`
+	LinuxAmd64 string `toml:"linux_amd64,omitempty"`
+	LinuxArm64 string `toml:"linux_arm64,omitempty"`
 }
 
 // Profile is a named set of rights. A grant gives one profile to one sandbox, or to all of them.
 type Profile struct {
 	Name     string   `toml:"-"`
-	MaxGrant Duration `toml:"max_grant"`
-	GitHub   *GitHub  `toml:"github"`
+	MaxGrant Duration `toml:"max_grant,omitempty"`
+	GitHub   *GitHub  `toml:"github,omitempty"`
 	// MCP holds the remote MCP servers of the profile, by name.
-	MCP     map[string]*MCP   `toml:"mcp"`
-	Secrets map[string]string `toml:"secrets"`
+	MCP     map[string]*MCP   `toml:"mcp,omitempty"`
+	Secrets map[string]string `toml:"secrets,omitempty"`
 	// Keys names connected API keys, such as OPENAI_API_KEY. Each one adds its secret and the rule of its host.
-	Keys []string `toml:"keys"`
+	Keys []string `toml:"keys,omitempty"`
 	// Egress turns on the proxy in the sandbox, which adds credentials to requests to the hosts of the profile.
-	Egress bool       `toml:"egress"`
-	HTTP   []HTTPRule `toml:"http"`
+	Egress bool       `toml:"egress,omitempty"`
+	HTTP   []HTTPRule `toml:"http,omitempty"`
 }
 
 // HTTPRule adds one header to each request to one host. The value names its credential: {github}, {github-basic}
 // (the Basic form that git uses) or {secret:NAME}.
 type HTTPRule struct {
-	Host   string `toml:"host"`
-	Header string `toml:"header"`
-	Value  string `toml:"value"`
+	Host   string `toml:"host,omitempty"`
+	Header string `toml:"header,omitempty"`
+	Value  string `toml:"value,omitempty"`
 	// Git limits the built-in rule of github.com to the paths of git. A file cannot set it.
 	Git bool `toml:"-"`
 }
@@ -136,18 +136,19 @@ func secretNames(value string) []string {
 // GitHub gives tokens of a GitHub App installation, cut to the repositories and permissions of the profile.
 // Token, a static token, is the weaker choice: a copy keeps all its rights until its owner changes it.
 type GitHub struct {
-	AppClientID    string            `toml:"app_client_id"`
-	PrivateKey     string            `toml:"private_key"`
-	InstallationID int64             `toml:"installation_id"`
-	Repositories   []string          `toml:"repositories"`
-	Permissions    map[string]string `toml:"permissions"`
-	Token          string            `toml:"token"`
-	Away           string            `toml:"away"`
-	API            string            `toml:"api"`
+	AppClientID    string            `toml:"app_client_id,omitempty"`
+	PrivateKey     string            `toml:"private_key,omitempty"`
+	InstallationID int64             `toml:"installation_id,omitempty"`
+	Repositories   []string          `toml:"repositories,omitempty"`
+	Permissions    map[string]string `toml:"permissions,omitempty"`
+	Token          string            `toml:"token,omitempty"`
+	Away           string            `toml:"away,omitempty"`
+	API            string            `toml:"api,omitempty"`
 	// Owner and Installed describe an installation whose each repository the profile gives: its account, and the
 	// repositories that it had at the connection.
 	Owner          string   `toml:"-"`
 	Installed      []string `toml:"-"`
+	AllInstalled   bool     `toml:"-"`
 	fromConnection bool
 }
 
@@ -156,20 +157,20 @@ type GitHub struct {
 // of the same name (munikey connect mcp URL), or from an OAuth client of the person's own.
 type MCP struct {
 	Name       string            `toml:"-"`
-	URL        string            `toml:"url"`
-	ClientID   string            `toml:"client_id"`
-	Token      string            `toml:"token"`
-	Scopes     []string          `toml:"scopes"`
-	Callback   string            `toml:"callback"`
-	Authorize  string            `toml:"authorize"`
-	TokenURL   string            `toml:"token_url"`
-	RevokeURL  string            `toml:"revoke_url"`
-	Resource   string            `toml:"resource"`
-	Params     map[string]string `toml:"authorize_params"`
-	AllowTools []string          `toml:"allow_tools"`
-	DenyTools  []string          `toml:"deny_tools"`
-	AskTools   []string          `toml:"ask_tools"`
-	Away       string            `toml:"away"`
+	URL        string            `toml:"url,omitempty"`
+	ClientID   string            `toml:"client_id,omitempty"`
+	Token      string            `toml:"token,omitempty"`
+	Scopes     []string          `toml:"scopes,omitempty"`
+	Callback   string            `toml:"callback,omitempty"`
+	Authorize  string            `toml:"authorize,omitempty"`
+	TokenURL   string            `toml:"token_url,omitempty"`
+	RevokeURL  string            `toml:"revoke_url,omitempty"`
+	Resource   string            `toml:"resource,omitempty"`
+	Params     map[string]string `toml:"authorize_params,omitempty"`
+	AllowTools []string          `toml:"allow_tools,omitempty"`
+	DenyTools  []string          `toml:"deny_tools,omitempty"`
+	AskTools   []string          `toml:"ask_tools,omitempty"`
+	Away       string            `toml:"away,omitempty"`
 }
 
 // Title is the name that a person reads: the name of the server with a capital letter, such as Notion.
@@ -499,15 +500,23 @@ func (m *MCP) Detail() string {
 	return "as you"
 }
 
-// RepositoryText names the repositories of the profile, or says that it gives each repository of the installation.
+// RepositoryText names the repositories of the profile in a few words: two names and the count of the rest, or all
+// the repositories of the account of the installation.
 func (g *GitHub) RepositoryText() string {
-	if len(g.Repositories) > 0 {
-		return strings.Join(g.Repositories, ", ")
+	list := func(names []string) string {
+		if len(names) <= 3 {
+			return strings.Join(names, ", ")
+		}
+		return fmt.Sprintf("%s, %s and %d more", names[0], names[1], len(names)-2)
 	}
-	if len(g.Installed) > 0 {
-		return strings.Join(g.Installed, ", ")
-	}
-	if g.Owner != "" {
+	switch {
+	case len(g.Repositories) > 0:
+		return list(g.Repositories)
+	case g.AllInstalled && g.Owner != "":
+		return "all repositories of " + g.Owner
+	case len(g.Installed) > 0:
+		return list(g.Installed)
+	case g.Owner != "":
 		return "each repository of " + g.Owner
 	}
 	return "each repository of the installation"
@@ -557,13 +566,21 @@ func (p *Profile) Services() []ServiceView {
 		}
 		views = append(views, view)
 	}
-	if len(p.Secrets) > 0 {
-		names := make([]string, 0, len(p.Secrets))
-		for name := range p.Secrets {
-			names = append(names, name)
+	// Each API key is a row of its own, with the host whose requests get it. The other secrets share one row.
+	var others []string
+	for name := range p.Secrets {
+		if !slices.Contains(p.Keys, name) {
+			others = append(others, name)
 		}
-		sort.Strings(names)
-		views = append(views, ServiceView{Kind: "secrets", Title: "Secrets", Detail: strings.Join(names, ", "),
+	}
+	for _, name := range p.Keys {
+		host := p.keyHost(name)
+		views = append(views, ServiceView{Kind: "key", Name: name, Title: KeyTitle(name, host), Host: host, Detail: name,
+			Rights: []string{"added to each request to " + host}, Weak: true})
+	}
+	if len(others) > 0 {
+		sort.Strings(others)
+		views = append(views, ServiceView{Kind: "secrets", Title: "Secrets", Detail: strings.Join(others, ", "),
 			Rights: []string{"one command at a time"}, Weak: true})
 	}
 	if hosts := p.EgressHosts(); len(hosts) > 0 {
@@ -571,6 +588,26 @@ func (p *Profile) Services() []ServiceView {
 			Rights: []string{"adds the credential to each request to these hosts"}})
 	}
 	return views
+}
+
+// keyHost is the host of the rule that carries a key.
+func (p *Profile) keyHost(name string) string {
+	for _, rule := range p.HTTP {
+		if slices.Contains(secretNames(rule.Value), name) {
+			return rule.Host
+		}
+	}
+	return ""
+}
+
+// KeyTitle is the name of the service of a key, such as OpenAI, or the name of the key itself.
+func KeyTitle(name, host string) string {
+	for _, preset := range KeyPresets {
+		if preset.Name == name && preset.Host == host {
+			return preset.Title
+		}
+	}
+	return name
 }
 
 // EgressHosts are the hosts whose requests get a credential from the proxy, each one time.

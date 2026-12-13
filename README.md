@@ -149,6 +149,7 @@ munikey connect key openai          # also anthropic, gemini, munito, or NAME --
   No server of Munito holds a key, so each token that Munikey mints stays narrow and yours.
 - **An MCP server:** Munikey finds the OAuth server of the MCP server, registers itself there, and you approve it
   once. No app is needed. Its name comes from its host, such as `notion` from `mcp.notion.com`, or from `--name`.
+- **The key of `munito login`:** one click. Munikey reads it from `~/.config/munito/auth.json` into your Keychain.
 - **An API key:** you paste it once. It goes to your Keychain, the sandbox gets a placeholder in `OPENAI_API_KEY`,
   and the egress proxy puts the key in each request to `api.openai.com`.
 
@@ -156,7 +157,10 @@ With no file of profiles, the profile `dev` gives each connected account: GitHub
 one hour, each MCP server, and each API key. `munikey connections` shows what is connected, and `munikey disconnect`
 deletes it.
 
-For more than one profile, write `~/.config/munikey/munikey.toml` from [examples/munikey.toml](examples/munikey.toml).
+Edit profiles in the app, under **Settings > Profiles**: the repositories and the permissions of GitHub, the MCP servers
+and their tools, the API keys, and the longest grant. The app writes `~/.config/munikey/munikey.toml`, and keeps each
+part of the file that it does not edit. **Open the File** shows it. For a file by hand, start from
+[examples/munikey.toml](examples/munikey.toml).
 An empty `github` or `mcp.NAME` section uses the connection, and `keys = ["OPENAI_API_KEY"]` adds a connected key. A profile can also name an app, a key or a static token
 of its own, and `munikey login NAME --profile PROFILE` signs in with an OAuth client of your own, such as a Linear
 OAuth app, which can act as an
