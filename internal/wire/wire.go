@@ -54,10 +54,10 @@ type GrantFile struct {
 
 // Services says what the grant gives, so the client knows what to ask for.
 type Services struct {
-	GitHub  *GitHub  `json:"github,omitempty"`
-	Linear  *Linear  `json:"linear,omitempty"`
-	Secrets []string `json:"secrets,omitempty"`
-	Egress  *Egress  `json:"egress,omitempty"`
+	GitHub  *GitHub         `json:"github,omitempty"`
+	MCP     map[string]*MCP `json:"mcp,omitempty"`
+	Secrets []string        `json:"secrets,omitempty"`
+	Egress  *Egress         `json:"egress,omitempty"`
 }
 
 // Egress is what the proxy in the sandbox adds to requests, and the variables that the shells get.
@@ -81,12 +81,16 @@ type GitHub struct {
 	Repositories []string `json:"repositories,omitempty"`
 }
 
-// Linear holds the server and the filter, so the client can apply the filter itself while it uses a lease.
-type Linear struct {
+// MCP is one remote MCP server of the grant. It holds the address and the filter, so the client can apply the filter
+// itself while it uses a lease.
+type MCP struct {
 	Away   string     `json:"away"`
-	MCP    string     `json:"mcp"`
+	URL    string     `json:"url"`
 	Filter mcp.Filter `json:"filter"`
 }
+
+// MCPService is the service of the tokens of one MCP server, such as "mcp:linear".
+func MCPService(name string) string { return "mcp:" + name }
 
 type TokenRequest struct {
 	Service    string `json:"service"`

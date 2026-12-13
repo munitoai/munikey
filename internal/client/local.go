@@ -52,7 +52,7 @@ func (d *Daemon) localHandler(quit func()) http.Handler {
 		localJSON(w, http.StatusOK, d.status(r.Context()))
 	})
 	// The socket needs no password: only the sandbox user can open it.
-	mux.Handle("/v1/mcp/linear", d.mcpHandler("/v1/mcp/linear"))
+	mux.Handle("/v1/mcp/", d.mcpHandler("/v1/mcp/"))
 	mux.HandleFunc("POST /v1/quit", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		go quit()

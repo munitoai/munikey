@@ -26,7 +26,7 @@ import (
 	"github.com/munitoai/munikey/internal/broker"
 	"github.com/munitoai/munikey/internal/config"
 	"github.com/munitoai/munikey/internal/github"
-	"github.com/munitoai/munikey/internal/linear"
+	"github.com/munitoai/munikey/internal/oauth"
 	"github.com/munitoai/munikey/internal/source"
 )
 
@@ -36,15 +36,16 @@ const usage = `munikey gives agents in remote sandboxes short, scoped credential
 
 Usage:
   munikey connect github [--org NAME]                         make your own GitHub App in two clicks
-  munikey connect linear                                      sign in to Linear's MCP server
+  munikey connect mcp URL [--name NAME]                       sign in to a remote MCP server, such as Notion's
+  munikey connect linear                                      the same, for Linear's MCP server
   munikey connections                                         show the connected accounts
-  munikey disconnect github|linear
+  munikey disconnect github|NAME
   munikey grant start [--profile NAME] (--target SSH_DESTINATION | --all) [--for 8h]
   munikey grant list
   munikey grant revoke GRANT_ID
   munikey attach --target SSH_DESTINATION [--profile NAME]   attach an open grant for all sandboxes
   munikey detach --target SSH_DESTINATION
-  munikey login linear --profile NAME                         sign in with a Linear OAuth app of your own
+  munikey login NAME --profile PROFILE                        sign in to an MCP server with an OAuth client of your own
   munikey check [--profile NAME] [--mint]                     read each source of the profiles
   munikey store REFERENCE < FILE                              store a value from stdin, such as a private key
   munikey audit [-n 20]
@@ -357,12 +358,13 @@ func detach(ctx context.Context, args []string) error {
 	return call(ctx, http.MethodPost, "/v1/detach", broker.AttachRequest{Target: *target}, nil)
 }
 
+// login signs in with an OAuth client of the person's own, such as a Linear OAuth app, which can act as an app user.
 func login(ctx context.Context, args []string) error {
-	if len(args) == 0 || args[0] != "linear" {
-		return errors.New("login needs a service: linear")
+	if len(args) == 0 {
+		return errors.New("login needs the name of an MCP server, such as linear")
 	}
-	fs := flag.NewFlagSet("login linear", flag.ContinueOnError)
-	profileName := fs.String("profile", "", "the profile whose Linear sign-in to make")
+	fs := flag.NewFlagSet("login "+args[0], flag.ContinueOnError)
+	profileName := fs.String("profile", "", "the profile whose sign-in to make")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -374,44 +376,54 @@ func login(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	l := profile.Linear
-	if l == nil {
-		return fmt.Errorf("the profile %s has no linear section", profile.Name)
+	m := profile.MCP[args[0]]
+	if m == nil {
+		return fmt.Errorf("the profile %s has no MCP server %s", profile.Name, args[0])
 	}
-	oauth := linear.NewOAuth(l.ClientID, l.API, l.Authorize)
+	client := oauth.New(m.ClientID, m.Authorize, m.TokenURL, m.RevokeURL, m.Resource)
+	client.Params = m.Params
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	set, err := oauth.Login(ctx, l.Callback, l.Scopes, l.Actor, openBrowser)
+	set, err := client.Login(ctx, m.Callback, m.Scopes, openBrowser)
 	if err != nil {
 		return err
 	}
 	data, _ := json.Marshal(set)
-	if err := source.New(cfg.Infisical).Set(ctx, l.Token, string(data)); err != nil {
+	if err := source.New(cfg.Infisical).Set(ctx, m.Token, string(data)); err != nil {
 		return err
 	}
-	fmt.Printf("Signed in to Linear as %s, with %s. Munikey keeps the sign-in at %s.\n", l.Actor, set.Scope, l.Token)
+	fmt.Printf("Signed in to %s %s, with %s. Munikey keeps the sign-in at %s.\n", m.Title(), m.Detail(), set.Scope, m.Token)
 	fmt.Println("Restart the Munikey service if it runs, so it reads the new sign-in.")
 	return nil
 }
 
 // connect runs a flow of the service, and waits until the person finishes it in the browser.
 func connect(ctx context.Context, args []string) error {
-	if len(args) == 0 || (args[0] != "github" && args[0] != "linear") {
-		return errors.New("connect needs a service: github or linear")
+	if len(args) == 0 || (args[0] != "github" && args[0] != "mcp" && args[0] != "linear") {
+		return errors.New("connect needs github, mcp URL, or linear")
+	}
+	req := broker.ConnectRequest{Service: args[0]}
+	rest := args[1:]
+	if args[0] == "mcp" {
+		if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
+			return errors.New("connect mcp needs the URL of the MCP server, such as https://mcp.notion.com/mcp")
+		}
+		req.URL, rest = rest[0], rest[1:]
 	}
 	fs := flag.NewFlagSet("connect "+args[0], flag.ContinueOnError)
-	org := fs.String("org", "", "make the GitHub App in this organization, not in your own account")
-	if err := fs.Parse(args[1:]); err != nil {
+	fs.StringVar(&req.Owner, "org", "", "make the GitHub App in this organization, not in your own account")
+	fs.StringVar(&req.Name, "name", "", "the name of the MCP server, which agents see, such as notion")
+	if err := fs.Parse(rest); err != nil {
 		return err
 	}
 	var flow broker.FlowView
-	if err := call(ctx, http.MethodPost, "/v1/connect", broker.ConnectRequest{Service: args[0], Owner: *org}, &flow); err != nil {
+	if err := call(ctx, http.MethodPost, "/v1/connect", req, &flow); err != nil {
 		return err
 	}
 	if args[0] == "github" {
 		fmt.Println("In the browser, click Create GitHub App, then choose the repositories and click Install.")
 	} else {
-		fmt.Println("In the browser, approve Munikey in Linear.")
+		fmt.Printf("In the browser, approve Munikey for the MCP server %s.\n", flow.Name)
 	}
 	_ = openBrowser(flow.URL)
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
@@ -451,7 +463,7 @@ func connections(ctx context.Context) error {
 
 func disconnect(ctx context.Context, args []string) error {
 	if len(args) != 1 {
-		return errors.New("disconnect needs a service: github or linear")
+		return errors.New("disconnect needs github, or the name of an MCP server")
 	}
 	if err := call(ctx, http.MethodDelete, "/v1/connections/"+args[0], nil, nil); err != nil {
 		return err
@@ -522,15 +534,15 @@ func check(ctx context.Context, args []string) error {
 				}
 			}
 		}
-		if l := p.Linear; l != nil {
-			text, err := resolver.Get(ctx, l.Token)
+		for _, server := range p.MCPNames() {
+			text, err := resolver.Get(ctx, p.MCP[server].Token)
 			if err == nil {
-				var set linear.TokenSet
+				var set oauth.TokenSet
 				if err = json.Unmarshal([]byte(text), &set); err == nil && set.RefreshToken == "" {
-					err = errors.New("no refresh token: run munikey login linear")
+					err = errors.New("no refresh token: run munikey connect again")
 				}
 			}
-			report(name, "linear sign-in", err)
+			report(name, "mcp "+server+" sign-in", err)
 		}
 		for secret, ref := range p.Secrets {
 			_, err := resolver.Get(ctx, ref)

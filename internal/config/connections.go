@@ -8,11 +8,13 @@ import (
 	"time"
 )
 
-// Connections are the accounts that `munikey connect` set up: a GitHub App of the person, and a Linear sign-in.
-// Munikey writes the file itself. It holds IDs and references, and no credential.
+// Connections are the accounts that `munikey connect` set up: a GitHub App of the person, and a sign-in to each
+// remote MCP server. Munikey writes the file itself. It holds IDs and references, and no credential.
 type Connections struct {
-	GitHub *GitHubConnection `json:"github,omitempty"`
-	Linear *LinearConnection `json:"linear,omitempty"`
+	GitHub *GitHubConnection         `json:"github,omitempty"`
+	MCP    map[string]*MCPConnection `json:"mcp,omitempty"`
+	// Linear is where an older file kept the sign-in of Linear's MCP server. Munikey reads it as MCP["linear"].
+	Linear *MCPConnection `json:"linear,omitempty"`
 }
 
 // GitHubConnection is a GitHub App that the person made with one click, and its installation.
@@ -32,11 +34,12 @@ type GitHubConnection struct {
 	Connected    time.Time         `json:"connected"`
 }
 
-// LinearConnection is a sign-in to Linear's MCP server, with a client that Munikey registered for itself.
-type LinearConnection struct {
+// MCPConnection is a sign-in to a remote MCP server, with a client that Munikey registered for itself.
+type MCPConnection struct {
 	ClientID  string    `json:"client_id"`
 	Token     string    `json:"token"`
-	MCP       string    `json:"mcp"`
+	URL       string    `json:"url"`
+	OldURL    string    `json:"mcp,omitempty"`
 	Authorize string    `json:"authorize"`
 	TokenURL  string    `json:"token_url"`
 	RevokeURL string    `json:"revoke_url,omitempty"`
@@ -63,6 +66,20 @@ func LoadConnections(path string) (*Connections, error) {
 	if err := json.Unmarshal(data, &c); err != nil {
 		return nil, err
 	}
+	if c.Linear != nil {
+		if c.MCP == nil {
+			c.MCP = map[string]*MCPConnection{}
+		}
+		if c.MCP["linear"] == nil {
+			c.MCP["linear"] = c.Linear
+		}
+		c.Linear = nil
+	}
+	for _, m := range c.MCP {
+		if m.URL == "" {
+			m.URL, m.OldURL = m.OldURL, ""
+		}
+	}
 	return &c, nil
 }
 
@@ -83,7 +100,7 @@ func (c *Connections) Save(path string) error {
 }
 
 // Empty says that no account is connected.
-func (c *Connections) Empty() bool { return c == nil || (c.GitHub == nil && c.Linear == nil) }
+func (c *Connections) Empty() bool { return c == nil || (c.GitHub == nil && len(c.MCP) == 0) }
 
 // DefaultPermissions are what a profile with no permissions of its own gets from a GitHub App: the rights to write
 // code, pull requests and issues, when the app has them.
@@ -97,8 +114,11 @@ func defaultConfig(c *Connections) Config {
 		p.GitHub = &GitHub{Away: AwayLease}
 		p.Egress = true
 	}
-	if c.Linear != nil {
-		p.Linear = &Linear{}
+	for name := range c.MCP {
+		if p.MCP == nil {
+			p.MCP = map[string]*MCP{}
+		}
+		p.MCP[name] = &MCP{}
 	}
 	return Config{Profiles: map[string]*Profile{"dev": p}}
 }
@@ -132,14 +152,19 @@ func (p *Profile) connect(c *Connections) {
 			}
 		}
 	}
-	if l, conn := p.Linear, c.Linear; l != nil && conn != nil && l.ClientID == "" && l.Token == "" {
-		l.ClientID, l.Token, l.TokenURL, l.RevokeURL, l.Resource = conn.ClientID, conn.Token, conn.TokenURL, conn.RevokeURL, conn.Resource
-		l.Authorize, l.Actor = conn.Authorize, "user"
-		if l.MCP == "" {
-			l.MCP = conn.MCP
+	for name, m := range p.MCP {
+		conn := c.MCP[name]
+		if conn == nil || m.ClientID != "" || m.Token != "" {
+			continue
 		}
-		if len(l.Scopes) == 0 {
-			l.Scopes = append([]string{}, conn.Scopes...)
+		m.ClientID, m.Token, m.TokenURL, m.RevokeURL, m.Resource = conn.ClientID, conn.Token, conn.TokenURL, conn.RevokeURL, conn.Resource
+		m.Authorize = conn.Authorize
+		if m.URL == "" {
+			m.URL = conn.URL
+		}
+		if len(m.Scopes) == 0 {
+			m.Scopes = append([]string{}, conn.Scopes...)
 		}
 	}
+
 }

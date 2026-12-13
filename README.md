@@ -16,8 +16,8 @@ your machine                                                 a remote sandbox
 │ munikey                      │   ssh -R, mutual TLS that   │ munikey-client daemon            │
 │  Keychain, Infisical         │   belongs to one grant      │  leases, in memory only          │
 │  profiles, grants, audit  ◄──┼─────────────────────────────┼  egress proxy at :8720           │
-│  GitHub App, Linear OAuth    │                             │  git credential helper           │
-│                              │                             │  MCP at 127.0.0.1:8719/linear    │
+│  GitHub App, MCP sign-ins    │                             │  git credential helper           │
+│                              │                             │  MCP at 127.0.0.1:8719/NAME      │
 └──────────────────────────────┘                             └──────────────────────────────────┘
 ```
 - **A profile** is a named set of rights, such as "dev": two repositories with contents and pull requests, Linear issues
@@ -28,10 +28,10 @@ your machine                                                 a remote sandbox
   prompt, as an agent that runs with its permission prompts off.
 - **GitHub tokens are minted for each request.** Munikey keeps the private key of a GitHub App, and mints an
   installation token with only the repositories and permissions of the profile. GitHub ends it after one hour.
-- **Linear goes through MCP.** Munikey keeps a Linear OAuth sign-in, refreshes it, and reaches Linear's MCP server
-  for the agent. It hides and refuses the tools that the profile denies, and it asks you about the tools that need a
-  prompt. An agent starts `munikey-client mcp linear` as a stdio server, or reaches `http://127.0.0.1:8719/linear`
-  with the password in `~/.munikey/password`.
+- **Each remote MCP server goes through Munikey**, such as Linear's or Notion's. Munikey keeps its OAuth sign-in,
+  refreshes it, and reaches the server for the agent. It hides and refuses the tools that the profile denies, and it
+  asks you about the tools that need a prompt. An agent starts `munikey-client mcp NAME` as a stdio server, or reaches
+  `http://127.0.0.1:8719/NAME` with the password in `~/.munikey/password`.
 - **Static secrets reach one command at a time**, through `munikey-client exec`, or one request at a time, through
   the egress proxy. Munikey marks them as weaker, because a copy keeps all its rights until you change it.
 - **The egress proxy adds credentials to requests**, so an agent needs no setup and holds no credential. It runs in
@@ -47,7 +47,7 @@ Each service in a profile has an away mode:
 
 | | tunnel (the default) | lease |
 |---|---|---|
-| While your machine sleeps | the service stops | it works until the lease ends: one hour for GitHub, 24 hours for Linear |
+| While your machine sleeps | the service stops | it works until the lease ends: one hour for GitHub, and the life of the access token for an MCP server |
 | What stays in the sandbox | nothing | the last token, in the memory of the client daemon, until it ends |
 | The filter of MCP tools | applied by Munikey | applied by the client in the sandbox |
 
@@ -95,7 +95,8 @@ started after the first grant in the sandbox follows each later grant:
   old variables, so press Enter once.
 - A process that started before the first grant keeps the environment that it had. Start it again once.
 
-Linear has no rule. A rule would go around the filter of its MCP tools, so Linear stays on the MCP endpoint.
+An MCP server has no rule. A rule would go around the filter of its tools, so each MCP server stays on the MCP
+endpoint.
 
 ## The app
 
@@ -130,20 +131,23 @@ and you copy no key.
 
 ```bash
 munikey connect github              # or: munikey connect github --org acme
-munikey connect linear
+munikey connect mcp https://mcp.notion.com/mcp
+munikey connect linear              # the same as: munikey connect mcp https://mcp.linear.app/mcp
 ```
 
 - **GitHub:** Munikey makes a GitHub App of your own. In the browser, you click **Create GitHub App**, then you choose
   the repositories and click **Install**. GitHub gives the key of the app to Munikey, which keeps it in your Keychain.
   No server of Munito holds a key, so each token that Munikey mints stays narrow and yours.
-- **Linear:** Munikey registers itself at Linear's MCP server, and you approve it once. No Linear app is needed.
+- **An MCP server:** Munikey finds the OAuth server of the MCP server, registers itself there, and you approve it
+  once. No app is needed. Its name comes from its host, such as `notion` from `mcp.notion.com`, or from `--name`.
 
 With no file of profiles, the profile `dev` gives each connected account: GitHub, with the egress proxy and a lease of
-one hour, and Linear through MCP. `munikey connections` shows what is connected, and `munikey disconnect` deletes it.
+one hour, and each MCP server. `munikey connections` shows what is connected, and `munikey disconnect` deletes it.
 
 For more than one profile, write `~/.config/munikey/munikey.toml` from [examples/munikey.toml](examples/munikey.toml).
-An empty `github` or `linear` section uses the connection. A profile can also name an app, a key or a static token of
-its own, and `munikey login linear --profile NAME` signs in with a Linear OAuth app of your own, which can act as an
+An empty `github` or `mcp.NAME` section uses the connection. A profile can also name an app, a key or a static token
+of its own, and `munikey login NAME --profile PROFILE` signs in with an OAuth client of your own, such as a Linear
+OAuth app, which can act as an
 app user. `munikey check --mint` reads each source, and mints one GitHub token and revokes it at once.
 
 ## Use
@@ -165,15 +169,15 @@ munikey audit
 first command. With the app open, the app asks you, with Touch ID. Without it, a command in a terminal asks you there,
 and a command with no terminal, such as a step of an ADE, shows a dialog on macOS, or zenity on Linux.
 
-In the sandbox, nothing needs setup. When a grant gives Linear, Munikey adds the MCP server `linear` to Claude Code,
-Codex, Cursor and Gemini CLI, where the agent has no server of that name, and removes it when the grant ends.
+In the sandbox, nothing needs setup. Munikey adds each MCP server of the grant to Claude Code, Codex, Cursor and
+Gemini CLI, where the agent has no server of that name, and removes it when the grant ends.
 
 ```bash
 git push                                                    # the credential helper asks Munikey
 gh pr list                                                  # with egress: the proxy adds the token
 munikey-client exec --github-env GH_TOKEN -- gh pr list     # without egress
 munikey-client exec --secret OPENAI_API_KEY -- python eval.py
-munikey-client mcp linear                                   # the MCP server over stdio, for another agent
+munikey-client mcp linear                                   # an MCP server over stdio, for another agent
 munikey-client status
 ```
 

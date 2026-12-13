@@ -87,7 +87,7 @@ func (f *fakeLinearMCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	switch r.URL.Path {
 	case "/.well-known/oauth-protected-resource/mcp":
-		_ = json.NewEncoder(w).Encode(map[string]any{"resource": f.url + "/mcp", "authorization_servers": []string{f.url}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"resource": f.url + "/mcp", "authorization_servers": []string{f.url}, "scopes_supported": []string{"read", "write"}})
 	case "/.well-known/oauth-authorization-server":
 		_ = json.NewEncoder(w).Encode(map[string]any{"issuer": f.url, "authorization_endpoint": f.url + "/authorize",
 			"token_endpoint": f.url + "/token", "registration_endpoint": f.url + "/register", "revocation_endpoint": f.url + "/revoke"})
@@ -160,7 +160,7 @@ func TestConnectMakesTheAppsAndAGrantNeedsNoFile(t *testing.T) {
 	r.d.ConfigPath = filepath.Join(dir, "munikey.toml")
 	r.d.ClientBinary = func(*config.Config, string) (string, error) { return fakeClient, nil }
 	conn := NewConnector(r.d.Home, r.d.ConfigPath)
-	conn.Address, conn.GitHubWeb, conn.GitHubAPI, conn.LinearMCP = freeAddress(t), ghServer.URL, ghServer.URL, linServer.URL+"/mcp"
+	conn.Address, conn.GitHubWeb, conn.GitHubAPI = freeAddress(t), ghServer.URL, ghServer.URL
 	conn.SecretRef = func(name string) string { return "file:" + filepath.Join(dir, "secrets", name) }
 	r.d.Connector = conn
 	r.d.init()
@@ -192,12 +192,19 @@ func TestConnectMakesTheAppsAndAGrantNeedsNoFile(t *testing.T) {
 		t.Fatal("connections.json holds the key")
 	}
 
-	flow, err = conn.Start(ctx, ConnectRequest{Service: "linear"})
+	// A server on a loopback address has no name in its host, so the request names it.
+	if _, err := conn.Start(ctx, ConnectRequest{Service: "mcp", URL: linServer.URL + "/mcp"}); err == nil || !strings.Contains(err.Error(), "--name") {
+		t.Fatalf("a server with no name: %v", err)
+	}
+	flow, err = conn.Start(ctx, ConnectRequest{Service: "mcp", URL: linServer.URL + "/mcp", Name: "linear"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if page := browser(t, flow.URL); !strings.Contains(page, "connected to Linear") {
+	if page := browser(t, flow.URL); !strings.Contains(page, "Munikey is connected") {
 		t.Fatalf("the last page: %s", page)
+	}
+	if stored, _ := os.ReadFile(filepath.Join(dir, "secrets", "mcp-linear")); !strings.Contains(string(stored), "lin-refresh-1") {
+		t.Fatal("the sign-in is not in its secret")
 	}
 	views, _ := conn.Connections()
 	if len(views) != 2 || !views[0].Connected || !views[1].Connected {
@@ -245,5 +252,17 @@ func TestConnectMakesTheAppsAndAGrantNeedsNoFile(t *testing.T) {
 	}
 	if profiles, err := r.d.Profiles(); err != nil || strings.Contains(profiles[0].Summary, "GitHub") {
 		t.Fatalf("after disconnect: %+v %v", profiles, err)
+	}
+}
+
+func TestAnMCPServerIsNamedAfterItsHost(t *testing.T) {
+	cases := map[string]string{
+		"mcp.linear.app": "linear", "mcp.notion.com": "notion", "mcp.sentry.dev": "sentry",
+		"api.githubcopilot.com": "githubcopilot", "127.0.0.1": "", "localhost": "",
+	}
+	for host, want := range cases {
+		if got := NameFromHost(host); got != want {
+			t.Errorf("%s: %q, want %q", host, got, want)
+		}
 	}
 }

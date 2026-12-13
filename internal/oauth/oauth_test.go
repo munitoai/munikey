@@ -1,4 +1,4 @@
-package linear
+package oauth
 
 import (
 	"context"
@@ -84,7 +84,7 @@ func TestLoginRunsPKCEAndTheCallbackTradesTheCode(t *testing.T) {
 	fake := &fakeLinear{}
 	server := httptest.NewServer(fake.handler(t))
 	defer server.Close()
-	o := NewOAuth("client-1", server.URL, "https://linear.example/oauth/authorize")
+	o := withActor(New("client-1", "https://linear.example/oauth/authorize", server.URL+"/oauth/token", server.URL+"/oauth/revoke", ""))
 	port := freePort(t)
 	redirect := fmt.Sprintf("http://127.0.0.1:%d/callback", port)
 	open := func(page string) error {
@@ -107,7 +107,7 @@ func TestLoginRunsPKCEAndTheCallbackTradesTheCode(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	set, err := o.Login(ctx, redirect, []string{"read", "issues:create"}, "app", open)
+	set, err := o.Login(ctx, redirect, []string{"read", "issues:create"}, open)
 	if err != nil || set.AccessToken != "a1" || set.RefreshToken != "r1" || set.Scope != "read issues:create" {
 		t.Fatalf("got %+v, %v", set, err)
 	}
@@ -119,7 +119,7 @@ func TestTokensRefreshOnceAtATimeAndSaveEachRotation(t *testing.T) {
 	defer server.Close()
 	now := time.Now()
 	store := &memStore{set: &TokenSet{AccessToken: "a1", RefreshToken: "r1", ExpiresAt: now.Add(time.Minute)}}
-	o := NewOAuth("client-1", server.URL, "")
+	o := New("client-1", "", server.URL+"/oauth/token", server.URL+"/oauth/revoke", "")
 	tokens := &Tokens{OAuth: o, Store: store}
 	var wg sync.WaitGroup
 	for range 8 {
@@ -152,4 +152,9 @@ func freePort(t *testing.T) int {
 	}
 	defer l.Close()
 	return l.Addr().(*net.TCPAddr).Port
+}
+
+func withActor(o *Client) *Client {
+	o.Params = map[string]string{"actor": "app"}
+	return o
 }

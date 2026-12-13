@@ -13,8 +13,10 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,19 +24,19 @@ import (
 
 	"github.com/munitoai/munikey/internal/config"
 	"github.com/munitoai/munikey/internal/github"
-	"github.com/munitoai/munikey/internal/linear"
 	"github.com/munitoai/munikey/internal/mcpauth"
+	"github.com/munitoai/munikey/internal/oauth"
 	"github.com/munitoai/munikey/internal/source"
 )
 
 // Connector runs the flows of `munikey connect`. Each flow ends in the person's browser, at a callback on this Mac,
-// and leaves a connection in connections.json and its secret in the Keychain. The person creates no app by hand.
+// and leaves a connection in connections.json and its secret in the Keychain. The person creates no app by hand: a
+// GitHub App comes from the manifest flow, and Munikey registers itself at each MCP server.
 type Connector struct {
 	// Address is where the callbacks arrive. GitHub and Linear send the browser back to it.
 	Address   string
 	GitHubWeb string
 	GitHubAPI string
-	LinearMCP string
 	HTTP      *http.Client
 	Resolver  *source.Resolver
 	// SecretRef names where a secret of a connection goes: the Keychain on a Mac.
@@ -52,6 +54,7 @@ type Connector struct {
 type FlowView struct {
 	State   string `json:"state"`
 	Service string `json:"service"`
+	Name    string `json:"name,omitempty"`
 	URL     string `json:"url,omitempty"`
 	// Status is waiting, done or failed.
 	Status string `json:"status"`
@@ -64,20 +67,27 @@ type flow struct {
 	owner    string
 	started  time.Time
 	verifier string
-	oauth    *linear.OAuth
-	linear   *config.LinearConnection
+	oauth    *oauth.Client
+	mcp      *config.MCPConnection
 	github   *config.GitHubConnection
 }
 
-// ConnectRequest starts a flow. Owner names a GitHub organization, or nothing for the person's own account.
+// ConnectRequest starts a flow: github, mcp with the URL of a remote MCP server, or linear, which is mcp with the URL
+// of Linear's. Owner names a GitHub organization, or nothing for the person's own account. Name names the MCP server,
+// or comes from its host, such as linear from mcp.linear.app.
 type ConnectRequest struct {
 	Service string `json:"service"`
 	Owner   string `json:"owner,omitempty"`
+	URL     string `json:"url,omitempty"`
+	Name    string `json:"name,omitempty"`
 }
 
 // ConnectionView is what the app shows of one connection.
 type ConnectionView struct {
+	// Service is github, or the name of an MCP server.
 	Service   string    `json:"service"`
+	Kind      string    `json:"kind"`
+	URL       string    `json:"url,omitempty"`
 	Title     string    `json:"title"`
 	Connected bool      `json:"connected"`
 	Detail    string    `json:"detail,omitempty"`
@@ -93,7 +103,6 @@ func NewConnector(home, configPath string) *Connector {
 		Address:   "127.0.0.1:8721",
 		GitHubWeb: "https://github.com",
 		GitHubAPI: "https://api.github.com",
-		LinearMCP: "https://mcp.linear.app/mcp",
 		HTTP:      &http.Client{Timeout: 30 * time.Second},
 		Resolver:  source.New(nil),
 		SecretRef: func(name string) string {
@@ -117,25 +126,16 @@ func (c *Connector) Start(ctx context.Context, req ConnectRequest) (FlowView, er
 			return FlowView{}, refusal(fmt.Sprintf("%q is not a GitHub organization name", f.owner))
 		}
 		f.URL = "http://" + c.Address + "/github/start?state=" + f.State
-	case "linear":
-		server, err := mcpauth.Discover(ctx, c.HTTP, c.LinearMCP)
-		if err != nil {
+	case "mcp", "linear":
+		if req.Service == "linear" {
+			req.URL, req.Name = config.LinearMCP, "linear"
+			f.Service = "mcp"
+		}
+		if err := c.startMCP(ctx, f, req); err != nil {
 			return FlowView{}, err
 		}
-		scopes := []string{"read", "write"}
-		clientID, err := mcpauth.Register(ctx, c.HTTP, server, "Munikey", c.callback("/linear/callback"), scopes)
-		if err != nil {
-			return FlowView{}, err
-		}
-		f.oauth = linear.NewOAuth(clientID, "", server.Authorize)
-		f.oauth.TokenURL, f.oauth.RevokeURL, f.oauth.Resource = server.Token, server.Revocation, server.Resource
-		var challenge string
-		f.verifier, challenge = pkce()
-		f.linear = &config.LinearConnection{ClientID: clientID, MCP: c.LinearMCP, Authorize: server.Authorize,
-			TokenURL: server.Token, RevokeURL: server.Revocation, Resource: server.Resource, Scopes: scopes}
-		f.URL = f.oauth.AuthorizeURL(c.callback("/linear/callback"), scopes, "", f.State, challenge)
 	default:
-		return FlowView{}, refusal(fmt.Sprintf("Munikey cannot connect %q: it connects github and linear", req.Service))
+		return FlowView{}, refusal(fmt.Sprintf("Munikey cannot connect %q: it connects github, and mcp with a URL", req.Service))
 	}
 	if err := c.listen(); err != nil {
 		return FlowView{}, err
@@ -145,6 +145,59 @@ func (c *Connector) Start(ctx context.Context, req ConnectRequest) (FlowView, er
 	c.mu.Unlock()
 	time.AfterFunc(flowLife, func() { c.finish(f, "", errors.New("the flow ran out of time")) })
 	return f.FlowView, nil
+}
+
+// startMCP registers Munikey at the OAuth server of an MCP server, and makes the page of the sign-in.
+func (c *Connector) startMCP(ctx context.Context, f *flow, req ConnectRequest) error {
+	address, err := url.Parse(req.URL)
+	if err != nil || address.Host == "" || (address.Scheme != "https" && !(address.Scheme == "http" && loopback(address.Hostname()))) {
+		return refusal(fmt.Sprintf("%q is not the https address of an MCP server", req.URL))
+	}
+	name := req.Name
+	if name == "" {
+		name = NameFromHost(address.Hostname())
+	}
+	if !config.MCPName(name) {
+		return refusal(fmt.Sprintf("name the MCP server of %s with --name, in lowercase letters, digits and dashes", req.URL))
+	}
+	server, err := mcpauth.Discover(ctx, c.HTTP, req.URL)
+	if err != nil {
+		return fmt.Errorf("%s has no OAuth sign-in that Munikey can find: %w", req.URL, err)
+	}
+	scopes := server.Scopes
+	clientID, err := mcpauth.Register(ctx, c.HTTP, server, "Munikey", c.callback("/mcp/callback"), scopes)
+	if err != nil {
+		return err
+	}
+	f.oauth = oauth.New(clientID, server.Authorize, server.Token, server.Revocation, server.Resource)
+	var challenge string
+	f.verifier, challenge = pkce()
+	f.mcp = &config.MCPConnection{ClientID: clientID, URL: req.URL, Authorize: server.Authorize, TokenURL: server.Token,
+		RevokeURL: server.Revocation, Resource: server.Resource, Scopes: scopes}
+	f.Name = name
+	f.URL = f.oauth.AuthorizeURL(c.callback("/mcp/callback"), scopes, f.State, challenge)
+	return nil
+}
+
+// NameFromHost names an MCP server after its host: linear for mcp.linear.app, notion for mcp.notion.com.
+func NameFromHost(host string) string {
+	labels := strings.Split(strings.ToLower(host), ".")
+	if len(labels) < 2 || net.ParseIP(host) != nil {
+		return ""
+	}
+	for _, label := range labels[:len(labels)-1] {
+		switch label {
+		case "mcp", "api", "www", "server", "remote":
+			continue
+		}
+		return label
+	}
+	return ""
+}
+
+func loopback(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || (ip != nil && ip.IsLoopback())
 }
 
 // Flow reports one flow.
@@ -164,7 +217,7 @@ func (c *Connector) Connections() ([]ConnectionView, error) {
 	if err != nil {
 		return nil, err
 	}
-	github := ConnectionView{Service: "github", Title: "GitHub"}
+	github := ConnectionView{Service: "github", Kind: "github", Title: "GitHub"}
 	if g := conns.GitHub; g != nil {
 		github.Connected, github.Since = true, g.Connected
 		repositories := fmt.Sprintf("%d repositories", len(g.Repositories))
@@ -174,12 +227,22 @@ func (c *Connector) Connections() ([]ConnectionView, error) {
 		github.Detail = fmt.Sprintf("The app %s on %s, %s", g.Slug, g.Owner, repositories)
 		github.Manage = c.GitHubWeb + "/apps/" + g.Slug + "/installations/new"
 	}
-	lin := ConnectionView{Service: "linear", Title: "Linear"}
-	if l := conns.Linear; l != nil {
-		lin.Connected, lin.Since = true, l.Connected
-		lin.Detail = "Linear's MCP server, as you, with " + strings.Join(l.Scopes, " and ")
+	views := []ConnectionView{github}
+	names := make([]string, 0, len(conns.MCP))
+	for name := range conns.MCP {
+		names = append(names, name)
 	}
-	return []ConnectionView{github, lin}, nil
+	sort.Strings(names)
+	for _, name := range names {
+		m := conns.MCP[name]
+		title := name
+		if name == "linear" {
+			title = "Linear"
+		}
+		views = append(views, ConnectionView{Service: name, Kind: "mcp", URL: m.URL, Title: title, Connected: true, Since: m.Connected,
+			Detail: fmt.Sprintf("%s, as you, with %s", m.URL, strings.Join(m.Scopes, " and "))})
+	}
+	return views, nil
 }
 
 // Disconnect forgets a connection and deletes its secret. A GitHub App stays at GitHub until the person deletes it.
@@ -195,13 +258,13 @@ func (c *Connector) Disconnect(ctx context.Context, service string) error {
 			return nil
 		}
 		ref, conns.GitHub = conns.GitHub.PrivateKey, nil
-	case "linear":
-		if conns.Linear == nil {
-			return nil
-		}
-		ref, conns.Linear = conns.Linear.Token, nil
 	default:
-		return refusal(fmt.Sprintf("no connection %q", service))
+		m := conns.MCP[service]
+		if m == nil {
+			return refusal(fmt.Sprintf("no connection %q", service))
+		}
+		ref = m.Token
+		delete(conns.MCP, service)
 	}
 	if err := conns.Save(c.Path); err != nil {
 		return err
@@ -230,7 +293,7 @@ func (c *Connector) listen() error {
 	mux.HandleFunc("GET /github/start", c.githubStart)
 	mux.HandleFunc("GET /github/created", c.githubCreated)
 	mux.HandleFunc("GET /github/installed", c.githubInstalled)
-	mux.HandleFunc("GET /linear/callback", c.linearCallback)
+	mux.HandleFunc("GET /mcp/callback", c.mcpCallback)
 	c.server = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	server := c.server
 	go func() { _ = server.Serve(listener) }()
@@ -420,24 +483,24 @@ func (c *Connector) onlyGitHubFlow() (*flow, bool) {
 	return found, found != nil
 }
 
-// linearCallback trades the code for the sign-in, and keeps it in the Keychain.
-func (c *Connector) linearCallback(w http.ResponseWriter, r *http.Request) {
-	f, ok := c.waiting(r, "linear")
+// mcpCallback trades the code for the sign-in, and keeps it in the Keychain.
+func (c *Connector) mcpCallback(w http.ResponseWriter, r *http.Request) {
+	f, ok := c.waiting(r, "mcp")
 	if !ok {
-		page(w, http.StatusNotFound, "This link is old", "Run munikey connect linear again.")
+		page(w, http.StatusNotFound, "This link is old", "Run munikey connect again.")
 		return
 	}
 	if problem := r.URL.Query().Get("error"); problem != "" {
-		c.fail(w, f, fmt.Errorf("Linear refused the sign-in: %s", problem))
+		c.fail(w, f, fmt.Errorf("the server refused the sign-in: %s", problem))
 		return
 	}
-	set, err := f.oauth.Exchange(r.Context(), r.URL.Query().Get("code"), c.callback("/linear/callback"), f.verifier)
+	set, err := f.oauth.Exchange(r.Context(), r.URL.Query().Get("code"), c.callback("/mcp/callback"), f.verifier)
 	if err != nil {
 		c.fail(w, f, err)
 		return
 	}
-	conn := *f.linear
-	conn.Token, conn.Connected = c.SecretRef("linear-mcp"), c.Now()
+	conn := *f.mcp
+	conn.Token, conn.Connected = c.SecretRef("mcp-"+f.Name), c.Now()
 	if set.Scope != "" {
 		conn.Scopes = strings.Fields(strings.ReplaceAll(set.Scope, ",", " "))
 	}
@@ -446,12 +509,18 @@ func (c *Connector) linearCallback(w http.ResponseWriter, r *http.Request) {
 		c.fail(w, f, fmt.Errorf("store the sign-in: %w", err))
 		return
 	}
-	if err := c.save(func(conns *config.Connections) { conns.Linear = &conn }); err != nil {
+	if err := c.save(func(conns *config.Connections) {
+		if conns.MCP == nil {
+			conns.MCP = map[string]*config.MCPConnection{}
+		}
+		conns.MCP[f.Name] = &conn
+	}); err != nil {
 		c.fail(w, f, err)
 		return
 	}
-	c.finish(f, "Linear's MCP server, with "+strings.Join(conn.Scopes, " and "), nil)
-	page(w, http.StatusOK, "Munikey is connected to Linear", "Agents reach Linear through Munikey. You can close this tab.")
+	detail := fmt.Sprintf("the MCP server %s at %s", f.Name, conn.URL)
+	c.finish(f, detail, nil)
+	page(w, http.StatusOK, "Munikey is connected", "Agents reach "+detail+" through Munikey. You can close this tab.")
 }
 
 func (c *Connector) save(change func(*config.Connections)) error {

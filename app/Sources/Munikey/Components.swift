@@ -7,7 +7,7 @@ struct ServiceRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: Self.symbol(service.kind))
+            Image(systemName: Self.symbol(service.kind, name: service.name))
                 .frame(width: 18)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
@@ -39,12 +39,13 @@ struct ServiceRow: View {
         .accessibilityElement(children: .combine)
     }
 
-    static func symbol(_ kind: String) -> String {
-        switch kind {
-        case "github": "arrow.triangle.branch"
-        case "linear": "checklist"
-        case "secrets": "key"
-        case "egress": "network"
+    static func symbol(_ kind: String, name: String? = nil) -> String {
+        switch (kind, name) {
+        case ("github", _): "arrow.triangle.branch"
+        case ("mcp", "linear"), ("linear", _): "checklist"
+        case ("mcp", _): "puzzlepiece.extension"
+        case ("secrets", _): "key"
+        case ("egress", _): "network"
         default: "circle"
         }
     }

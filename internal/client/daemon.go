@@ -250,14 +250,7 @@ func (d *Daemon) keep(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	s := c.Grant.Services
-	for service, chosen := range map[string]bool{
-		"github": s.GitHub != nil && s.GitHub.Away == "lease",
-		"linear": s.Linear != nil && s.Linear.Away == "lease",
-	} {
-		if !chosen {
-			continue
-		}
+	for _, service := range leaseServices(c.Grant.Services) {
 		if lease, ok := d.lease(c, service, ""); ok && (lease.ExpiresAt.IsZero() || d.Now().Add(renewal).Before(lease.ExpiresAt)) {
 			continue
 		}
@@ -265,6 +258,25 @@ func (d *Daemon) keep(ctx context.Context) {
 			log.Printf("lease of %s: %v", service, err)
 		}
 	}
+}
+
+// leaseServices are the services whose profile chose a lease: github, and mcp:NAME for each such MCP server.
+func leaseServices(s wire.Services) []string {
+	var services []string
+	if s.GitHub != nil && s.GitHub.Away == "lease" {
+		services = append(services, "github")
+	}
+	names := make([]string, 0, len(s.MCP))
+	for name, m := range s.MCP {
+		if m.Away == "lease" {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		services = append(services, wire.MCPService(name))
+	}
+	return services
 }
 
 // rules are the egress rules of the current grant. With no grant, the proxy only passes connections through.
@@ -299,7 +311,7 @@ func (d *Daemon) status(ctx context.Context) Status {
 		return st
 	}
 	st.Grant, st.Reachable = c.Grant.Grant, d.probe(ctx, c)
-	for _, service := range []string{"github", "linear"} {
+	for _, service := range leaseServices(c.Grant.Services) {
 		if lease, ok := d.lease(c, service, ""); ok {
 			st.Leases = append(st.Leases, LeaseStatus{Service: service, Expires: lease.ExpiresAt})
 		}
@@ -397,13 +409,13 @@ func Serve(ctx context.Context, dir string, opts ServeOptions) error {
 	}
 	servers := []*http.Server{
 		{Handler: d.localHandler(stop), ReadHeaderTimeout: 10 * time.Second},
-		{Handler: bearer(password, d.mcpHandler("/linear")), ReadHeaderTimeout: 10 * time.Second},
+		{Handler: bearer(password, d.mcpHandler("/")), ReadHeaderTimeout: 10 * time.Second},
 		{Handler: proxy, ReadHeaderTimeout: 30 * time.Second, ErrorLog: quiet},
 	}
 	for i, listener := range []net.Listener{localListener, mcpListener, proxyListener} {
 		go func() { _ = servers[i].Serve(listener) }()
 	}
-	log.Printf("munikey-client %s serves MCP at http://%s/linear and the proxy at %s", Version, opts.MCP, opts.Proxy)
+	log.Printf("munikey-client %s serves MCP at http://%s/NAME and the proxy at %s", Version, opts.MCP, opts.Proxy)
 	ticker := time.NewTicker(opts.Every)
 	defer ticker.Stop()
 	d.keep(ctx)
@@ -468,40 +480,41 @@ func bearer(password string, next http.Handler) http.Handler {
 		if !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare([]byte(given), []byte(password)) != 1 {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="munikey"`)
 			http.Error(w, "munikey: the MCP endpoint needs the password in ~/.munikey/password, "+
-				"or use munikey-client mcp linear, which needs none", http.StatusUnauthorized)
+				"or use munikey-client mcp NAME, which needs none", http.StatusUnauthorized)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-// mcpHandler serves the MCP servers of the grant to the agents of this sandbox, at path. While the broker answers, the
-// broker adds the token and applies the filter. While the broker is away, a lease, if the profile chose one, reaches
-// the server directly, and the daemon applies the filter itself.
-func (d *Daemon) mcpHandler(path string) http.Handler {
+// mcpHandler serves each MCP server of the grant to the agents of this sandbox, at prefix + its name. While the
+// broker answers, the broker adds the token and applies the filter. While the broker is away, a lease, if the profile
+// chose one, reaches the server directly, and the daemon applies the filter itself.
+func (d *Daemon) mcpHandler(prefix string) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc(prefix+"{name}", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
 		c, err := d.current()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
 		}
-		linear := c.Grant.Services.Linear
-		if linear == nil {
-			http.Error(w, "The grant gives no Linear access.", http.StatusForbidden)
+		server := c.Grant.Services.MCP[name]
+		if server == nil {
+			http.Error(w, fmt.Sprintf("The grant gives no MCP server %s.", name), http.StatusNotFound)
 			return
 		}
 		// Each request asks the broker, so a request never waits on a broker that went away.
 		if d.probe(r.Context(), c) {
-			throughBroker(c).ServeHTTP(w, r)
+			throughBroker(c, name).ServeHTTP(w, r)
 			return
 		}
-		lease, ok := d.lease(c, "linear", "")
+		lease, ok := d.lease(c, wire.MCPService(name), "")
 		if !ok {
 			http.Error(w, ErrAway.Error(), http.StatusServiceUnavailable)
 			return
 		}
-		proxy, err := mcp.New(linear.MCP, func(context.Context) (string, error) { return lease.Token, nil }, linear.Filter)
+		proxy, err := mcp.New(server.URL, func(context.Context) (string, error) { return lease.Token, nil }, server.Filter)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -511,8 +524,8 @@ func (d *Daemon) mcpHandler(path string) http.Handler {
 	return mux
 }
 
-func throughBroker(c *Client) http.Handler {
-	target, _ := url.Parse(URL("/v1/mcp/linear"))
+func throughBroker(c *Client, name string) http.Handler {
+	target, _ := url.Parse(URL("/v1/mcp/" + name))
 	return &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.Out.URL = target

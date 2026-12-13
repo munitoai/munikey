@@ -13,14 +13,14 @@ profile, for a limited time, after one approval.
 ### What it protects
 
 - **No root credential leaves your machine** in the tunnel and lease modes: not a private key of a GitHub App, not a
-  refresh token of Linear.
+  refresh token of an MCP server.
 - **A credential that enters a sandbox is short and narrow** where the service allows it. A GitHub token carries only
   the repositories and permissions of the profile, and GitHub ends it after one hour.
 - **A grant ends**: at its end time, when you revoke it, or when its sandbox detaches. Munikey then revokes each
   lease that it gave, where the service can revoke it, and the client daemon drops each credential of the grant.
 - **No token is written to a disk in the sandbox.** The client daemon keeps each token and lease in its memory.
 - **Another user of the sandbox cannot use a grant.** The egress proxy and the MCP endpoint listen on TCP ports, so
-  each asks for a password that only the sandbox user can read. `munikey-client mcp linear` and the other commands
+  each asks for a password that only the sandbox user can read. `munikey-client mcp NAME` and the other commands
   reach the daemon through a socket that only the sandbox user can open.
 - **The egress proxy trusts no one by default.** Only a process with the variables of `munikey-client env` trusts its
   CA, and Munikey never changes the trust store of the system. The proxy opens only the connections to the hosts of

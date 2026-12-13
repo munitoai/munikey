@@ -42,14 +42,17 @@ func TestAFullProfileGetsItsDefaults(t *testing.T) {
 	if p.MaxGrant.Duration != 24*time.Hour || p.GitHub.Away != AwayTunnel || p.GitHub.API != "https://api.github.com" {
 		t.Fatalf("defaults: %+v %+v", p.MaxGrant, p.GitHub)
 	}
-	if p.Linear.Actor != "app" || p.Linear.MCP != "https://mcp.linear.app/mcp" || p.Linear.Away != AwayLease {
-		t.Fatalf("linear defaults: %+v", p.Linear)
+	// The older section [profiles.dev.linear] reads as mcp.linear, with an OAuth app of Linear's API.
+	l := p.MCP["linear"]
+	if l == nil || p.Linear != nil || l.Params["actor"] != "app" || l.URL != LinearMCP || l.Away != AwayLease ||
+		l.TokenURL != "https://api.linear.app/oauth/token" || l.Resource != "" || l.Detail() != "as the app user" {
+		t.Fatalf("linear defaults: %+v", l)
 	}
 	if got := p.GitHub.RepositoryNames(); strings.Join(got, ",") != "munikey,monorepo" {
 		t.Fatalf("names: %v", got)
 	}
 	summary := p.Summary()
-	for _, want := range []string{"munitoai/munikey", "contents write", "Linear as app", "secrets OPENAI_API_KEY"} {
+	for _, want := range []string{"munitoai/munikey", "contents write", "Linear as the app user", "secrets OPENAI_API_KEY"} {
 		if !strings.Contains(summary, want) {
 			t.Fatalf("summary %q lacks %q", summary, want)
 		}
@@ -177,16 +180,16 @@ func TestTheExampleFileIsValid(t *testing.T) {
 	conns := &Connections{
 		GitHub: &GitHubConnection{Owner: "acme", ClientID: "Iv1", PrivateKey: "keychain:munikey/github-app-x", InstallationID: 7,
 			Permissions: map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}},
-		Linear: &LinearConnection{ClientID: "dcr-1", Token: "keychain:munikey/linear-mcp", MCP: "https://mcp.linear.app/mcp",
-			Authorize: "https://mcp.linear.app/authorize", TokenURL: "https://mcp.linear.app/token", Resource: "https://mcp.linear.app/mcp",
-			Scopes: []string{"read", "write"}},
+		MCP: map[string]*MCPConnection{"linear": {ClientID: "dcr-1", Token: "keychain:munikey/mcp-linear", URL: LinearMCP,
+			Authorize: "https://mcp.linear.app/authorize", TokenURL: "https://mcp.linear.app/token", Resource: LinearMCP,
+			Scopes: []string{"read", "write"}}},
 	}
 	cfg, err := ParseWith(string(data), conns)
 	if err != nil {
 		t.Fatal(err)
 	}
 	p, err := cfg.Profile("dev")
-	if err != nil || len(p.EgressHosts()) != 4 || p.GitHub.InstallationID != 7 || p.Linear.ClientID != "dcr-1" || p.Linear.Actor != "user" {
+	if err != nil || len(p.EgressHosts()) != 4 || p.GitHub.InstallationID != 7 || p.MCP["linear"].ClientID != "dcr-1" || p.MCP["linear"].Detail() != "as you" {
 		t.Fatalf("the example profile: %+v %v", p, err)
 	}
 	if strings.Join(p.GitHub.Repositories, ",") != "acme/app,acme/infra" || p.GitHub.Permissions["contents"] != "write" {
@@ -217,5 +220,43 @@ func TestWithNoFileTheConnectionsMakeTheProfileDev(t *testing.T) {
 	}
 	if !strings.Contains(p.Summary(), "GitHub acme/app") {
 		t.Fatalf("summary %q", p.Summary())
+	}
+}
+
+func TestAnyMCPServerComesFromItsConnectionAndAnOlderFileStillReads(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "munikey.toml")
+	// A file of the first release kept the sign-in of Linear under "linear", with the address under "mcp".
+	_ = os.WriteFile(ConnectionsPath(file), []byte(`{"linear":{"client_id":"dcr-1","token":"keychain:munikey/linear-mcp",
+		"mcp":"https://mcp.linear.app/mcp","authorize":"https://mcp.linear.app/authorize","token_url":"https://mcp.linear.app/token",
+		"resource":"https://mcp.linear.app/mcp","scopes":["read","write"]}}`), 0o600)
+	conns, err := LoadConnections(ConnectionsPath(file))
+	if err != nil || conns.MCP["linear"] == nil || conns.MCP["linear"].URL != LinearMCP || conns.Linear != nil {
+		t.Fatalf("an older file: %+v %v", conns, err)
+	}
+	conns.MCP["notion"] = &MCPConnection{ClientID: "n-1", Token: "keychain:munikey/mcp-notion", URL: "https://mcp.notion.com/mcp",
+		Authorize: "https://mcp.notion.com/authorize", TokenURL: "https://mcp.notion.com/token", Resource: "https://mcp.notion.com/mcp"}
+	cfg, err := ParseWith(`
+[profiles.work]
+[profiles.work.mcp.notion]
+deny_tools = ["delete-*"]
+[profiles.work.mcp.linear]
+away = "lease"
+`, conns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := cfg.Profile("work")
+	if p.MCP["notion"].ClientID != "n-1" || p.MCP["notion"].URL != "https://mcp.notion.com/mcp" || p.MCP["linear"].Away != AwayLease {
+		t.Fatalf("the servers: %+v %+v", p.MCP["notion"], p.MCP["linear"])
+	}
+	if !strings.Contains(p.Summary(), "Linear as you") || !strings.Contains(p.Summary(), "notion as you") {
+		t.Fatalf("summary %q", p.Summary())
+	}
+	if _, err := ParseWith("[profiles.x.mcp.sentry]\n", conns); err == nil || !strings.Contains(err.Error(), "munikey connect mcp URL --name sentry") {
+		t.Fatalf("a server with no connection: %v", err)
+	}
+	if _, err := ParseWith("[profiles.x.mcp.Bad_Name]\n", conns); err == nil {
+		t.Fatal("a bad name")
 	}
 }
