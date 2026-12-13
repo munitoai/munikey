@@ -232,8 +232,15 @@ final class BrokerModel {
     }
 
     /// Asks for Touch ID, then answers yes. Returns a message when the answer did not reach the broker.
+    /// Approves after a check in the system window, which also takes the password.
     func approve(_ approval: Approval) async -> String? {
         guard await Authenticator.confirm(reason: Self.reason(for: approval)) else { return nil }
+        return await approveChecked(approval)
+    }
+
+    /// Approves after the person passed a check of Touch ID in the panel.
+    func approveChecked(_ approval: Approval) async -> String? {
+        guard !isPreview else { return nil }
         do {
             try await client.answer(approvalID: approval.id, approved: true)
             return nil
@@ -248,16 +255,19 @@ final class BrokerModel {
         panel.update()
     }
 
-    /// Starts a grant that the person asked for in this app: Touch ID first, so the broker does not ask again.
-    func startGrant(profile: Profile, target: String, all: Bool, seconds: Int64) async throws -> Grant? {
+    /// Starts a grant that the person asked for in this app, and confirmed already, so the broker does not ask again.
+    func startGrant(profile: Profile, target: String, all: Bool, seconds: Int64) async throws {
+        guard !isPreview else { return }
+        _ = try await client.startGrant(StartRequest(profile: profile.name, target: target, all: all, seconds: seconds, approved: true))
+        await refresh()
+    }
+
+    /// The reason of the check before a grant that the person starts in this app.
+    static func reason(profile: Profile, target: String, all: Bool, seconds: Int64) -> String {
         let length = Format.length(seconds: seconds)
-        let reason = all
+        return all
             ? String(localized: "give the profile “\(profile.name)” to all sandboxes for \(length)")
             : String(localized: "give the profile “\(profile.name)” to \(target) for \(length)")
-        guard await Authenticator.confirm(reason: reason) else { return nil }
-        let grant = try await client.startGrant(StartRequest(profile: profile.name, target: target, all: all, seconds: seconds, approved: true))
-        await refresh()
-        return grant
     }
 
     static func reason(for approval: Approval) -> String {

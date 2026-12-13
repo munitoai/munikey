@@ -268,7 +268,7 @@ func (a *attachment) keepTunnel(ctx context.Context) {
 			reason = err.Error()
 		}
 		a.setStatus("waiting: " + reason)
-		log.Printf("attachment %s on %s: %s; again in %s", a.ID, a.Target, reason, pause)
+		log.Print(Redact(fmt.Sprintf("attachment %s on %s: %s; again in %s", a.ID, a.Target, reason, pause)))
 		select {
 		case <-ctx.Done():
 			return
@@ -416,8 +416,8 @@ func (a *attachment) handler() http.Handler {
 			continue
 		}
 		proxy.Ask = func(ctx context.Context, tool string) bool {
-			ok, err := d.Approver.Approve(ctx, Approval{Kind: KindTool, Profile: g.Profile, Target: a.Target,
-				Service: name, Tool: tool, Message: fmt.Sprintf("Allow the agent in %s to call the %s tool %s?", a.Target, m.Title(), tool)})
+			ok, err := d.Approver.Approve(ctx, Approval{Kind: KindTool, Profile: g.Profile, Target: Redact(a.Target),
+				Service: name, Tool: tool, Message: fmt.Sprintf("Allow the agent in %s to call the %s tool %s?", Redact(a.Target), m.Title(), tool)})
 			return err == nil && ok
 		}
 		proxy.Record = func(tool string, decision mcp.Decision) {

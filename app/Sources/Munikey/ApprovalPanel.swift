@@ -66,6 +66,8 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
 
     private func close() {
         panel?.orderOut(nil)
+        // A hidden panel keeps its view, and the view keeps its Touch ID check. Without the view, the check stops.
+        panel?.contentViewController = nil
         shownID = nil
     }
 
@@ -78,11 +80,19 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
     }
 }
 
+/// The question in the panel. On a Mac with Touch ID, the sensor waits for a touch as soon as the panel shows, and a
+/// touch approves with no system window. Other Macs approve with a button and the system window.
 struct ApprovalView: View {
     @Environment(BrokerModel.self) private var model
     let approval: Approval
+    @ViewState private var check: TouchIDCheck
     @ViewState private var working = false
     @ViewState private var failure: String?
+
+    init(approval: Approval, check: TouchIDCheck = TouchIDCheck()) {
+        self.approval = approval
+        _check = ViewState(wrappedValue: check)
+    }
 
     var body: some View {
         VStack(spacing: 18) {
@@ -123,43 +133,103 @@ struct ApprovalView: View {
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            VStack(spacing: 10) {
-                GlassEffectContainer(spacing: 10) {
-                    HStack(spacing: 10) {
-                        Button(role: .cancel) {
-                            Task { await model.deny(approval) }
-                        } label: {
-                            Text("Deny").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.glass)
-                        .keyboardShortcut(.cancelAction)
-                        Button {
-                            Task {
-                                working = true
-                                failure = await model.approve(approval)
-                                working = false
-                            }
-                        } label: {
-                            Label(Authenticator.approveTitle, systemImage: Authenticator.approveSymbol)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.glassProminent)
-                        .keyboardShortcut(.defaultAction)
-                    }
-                    .controlSize(.large)
-                    .disabled(working)
-                }
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text(countdown(at: context.date))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.tertiary)
-                }
+            if TouchIDCheck.isAvailable {
+                touchActions
+            } else {
+                buttonActions
             }
         }
         .padding(.horizontal, 24)
         .padding(.top, 30)
         .padding(.bottom, 18)
         .frame(width: 420)
+        .task {
+            // A preview can start in another state, to show it.
+            if TouchIDCheck.isAvailable, check.state == .idle { await checkTouchID() }
+        }
+        .onDisappear { check.stop() }
+    }
+
+    /// The glyph of the sensor, what a touch does, and Deny. A second button shows when the sensor stops.
+    private var touchActions: some View {
+        HStack(spacing: 12) {
+            TouchIDGlyph(check: check)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(touchTitle)
+                    .font(.headline)
+                Countdown(expires: approval.expires)
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button(role: .cancel) {
+                        Task { await model.deny(approval) }
+                    } label: {
+                        Text("Deny")
+                    }
+                    .buttonStyle(.glass)
+                    .keyboardShortcut(.cancelAction)
+                    TouchIDFallbackButton(check: check, retry: { Task { await checkTouchID() } }, usePassword: approveWithPassword)
+                }
+                .controlSize(.large)
+            }
+        }
+        .disabled(working)
+    }
+
+    /// Deny, and Approve with the system window, which asks for the password or the Apple Watch.
+    private var buttonActions: some View {
+        VStack(spacing: 10) {
+            GlassEffectContainer(spacing: 10) {
+                HStack(spacing: 10) {
+                    Button(role: .cancel) {
+                        Task { await model.deny(approval) }
+                    } label: {
+                        Text("Deny").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glass)
+                    .keyboardShortcut(.cancelAction)
+                    Button {
+                        approveWithPassword()
+                    } label: {
+                        Label("Approve…", systemImage: "lock")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .keyboardShortcut(.defaultAction)
+                }
+                .controlSize(.large)
+                .disabled(working)
+            }
+            Countdown(expires: approval.expires)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.tertiary)
+        }
+    }
+
+    private var touchTitle: String {
+        approval.isGrant
+            ? check.title(armed: String(localized: "Touch ID to Approve"), passed: String(localized: "Approved"))
+            : check.title(armed: String(localized: "Touch ID to Allow"), passed: String(localized: "Allowed"))
+    }
+
+    /// Arms the sensor, and approves when the finger matches.
+    private func checkTouchID() async {
+        guard await check.run(reason: BrokerModel.reason(for: approval)) else { return }
+        working = true
+        failure = await model.approveChecked(approval)
+        working = false
+    }
+
+    private func approveWithPassword() {
+        Task {
+            working = true
+            failure = await model.approve(approval)
+            working = false
+        }
     }
 
     private var title: String {
@@ -176,8 +246,20 @@ struct ApprovalView: View {
             : String(localized: "The profile “\(approval.profile)” goes to \(approval.target) for \(length).")
     }
 
-    private func countdown(at now: Date) -> String {
-        let left = max(0, Int(approval.expires.timeIntervalSince(now).rounded()))
+}
+
+/// The time until the broker denies the question, counted down each second.
+private struct Countdown: View {
+    let expires: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            Text(text(at: context.date))
+        }
+    }
+
+    private func text(at now: Date) -> String {
+        let left = max(0, Int(expires.timeIntervalSince(now).rounded()))
         return String(localized: "Denies in \(left / 60):\(String(format: "%02d", left % 60))")
     }
 }

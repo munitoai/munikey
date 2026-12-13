@@ -45,7 +45,7 @@ type Approver interface {
 // GrantApproval is the question for a grant.
 func GrantApproval(p *config.Profile, target string, length time.Duration) Approval {
 	return Approval{
-		Kind: KindGrant, Profile: p.Name, Target: target, All: target == AllTargets,
+		Kind: KindGrant, Profile: p.Name, Target: Redact(target), All: target == AllTargets,
 		Seconds: int64(length.Seconds()), Services: p.Services(), Message: StartQuestion(p, target, length),
 	}
 }
