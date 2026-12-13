@@ -1,11 +1,12 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.2
 // The macOS app of Munikey. It has no dependency outside the SDK, so nothing reaches the build from a registry.
 import PackageDescription
 
 let package = Package(
     name: "Munikey",
     defaultLocalization: "en",
-    platforms: [.macOS(.v14)],
+    // Liquid Glass came with macOS 26, and Munikey uses it directly.
+    platforms: [.macOS(.v26)],
     products: [
         .executable(name: "Munikey", targets: ["Munikey"]),
         .library(name: "MunikeyKit", targets: ["MunikeyKit"]),

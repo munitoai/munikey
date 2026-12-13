@@ -11,7 +11,9 @@ struct DaemonLauncher: Sendable {
     }
 
     func ensureRunning(_ client: ControlClient) async throws {
-        if await client.isRunning() { return }
+        if await client.isRunning() {
+            guard await replaceOtherService(client) else { return }
+        }
         guard let binary = bundledBroker else {
             throw BrokerError(message: String(localized: "The Munikey service does not run. Start it with “munikey serve”."))
         }
@@ -21,6 +23,22 @@ struct DaemonLauncher: Sendable {
             try await Task.sleep(for: .milliseconds(100))
         }
         throw BrokerError(message: String(localized: "The Munikey service did not start. Its log is ~/.munikey/munikey.log."))
+    }
+
+    /// A service of another program can run, such as the copy before a move to Applications or before an update. It
+    /// stops when no grant is open, and returns true then, so the app starts its own. A service too old to name its
+    /// program counts as another one.
+    private func replaceOtherService(_ client: ControlClient) async -> Bool {
+        guard let own = bundledBroker?.resolvingSymlinksInPath().standardizedFileURL,
+              let status = try? await client.status() else { return false }
+        if let running = status.executable,
+           URL(fileURLWithPath: running).resolvingSymlinksInPath().standardizedFileURL == own { return false }
+        guard (try? await client.quit()) != nil else { return false }
+        for _ in 0..<50 {
+            if await !client.isRunning() { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return false
     }
 
     private func launch(_ binary: URL) throws {
@@ -122,12 +140,6 @@ enum Files {
 
     static func reveal(_ url: URL) {
         NSWorkspace.shared.activateFileViewerSelecting([url])
-    }
-
-    /// The command that puts the broker's command line on the PATH.
-    static var installCommand: String? {
-        guard let broker = DaemonLauncher().bundledBroker else { return nil }
-        return "sudo ln -sf '\(broker.path)' /usr/local/bin/munikey"
     }
 
     static func copy(_ text: String) {

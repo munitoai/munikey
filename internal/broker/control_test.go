@@ -222,3 +222,31 @@ func TestALengthReadsAsAPersonWritesIt(t *testing.T) {
 		}
 	}
 }
+
+func TestTheAppStopsAServiceOnlyWhenNoGrantIsOpen(t *testing.T) {
+	r, c := serveRig(t)
+	var status StatusView
+	do(t, c, http.MethodGet, "/v1/status", nil, &status)
+	if status.Executable == "" {
+		t.Fatal("the status names no executable")
+	}
+	if _, err := r.d.Start(context.Background(), StartRequest{Profile: "ops", Target: "sbx-q", Approved: true}); err != nil {
+		t.Fatal(err)
+	}
+	if code := do(t, c, http.MethodPost, "/v1/quit", nil, nil); code != http.StatusConflict {
+		t.Fatalf("a quit with an open grant: %d", code)
+	}
+	for _, g := range r.d.List() {
+		_ = r.d.Revoke(g.ID)
+	}
+	if code := do(t, c, http.MethodPost, "/v1/quit", nil, nil); code != http.StatusAccepted {
+		t.Fatalf("a quit: %d", code)
+	}
+	for range 100 {
+		if _, err := c.Get("http://munikey/v1/health"); err != nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("the service still answers")
+}

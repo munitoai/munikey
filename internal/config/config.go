@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -171,12 +172,15 @@ type MCP struct {
 	Away       string            `toml:"away"`
 }
 
-// Title is the name that a person reads: Linear for linear, and the name itself for each other server.
-func (m *MCP) Title() string {
-	if m.Name == "linear" {
-		return "Linear"
+// Title is the name that a person reads: the name of the server with a capital letter, such as Notion.
+func (m *MCP) Title() string { return MCPTitle(m.Name) }
+
+// MCPTitle is the name of a server with a capital letter, such as Notion for notion.
+func MCPTitle(name string) string {
+	if name == "" {
+		return ""
 	}
-	return m.Name
+	return strings.ToUpper(name[:1]) + name[1:]
 }
 
 // LinearMCP is the address of Linear's MCP server.
@@ -479,6 +483,14 @@ func (g *GitHub) RepositoryNames() []string {
 	return names
 }
 
+// Host is the host of the address of the server.
+func (m *MCP) Host() string {
+	if u, err := url.Parse(m.URL); err == nil {
+		return u.Host
+	}
+	return ""
+}
+
 // Detail says who the agent acts as on the server.
 func (m *MCP) Detail() string {
 	if m.Params["actor"] == "app" {
@@ -503,8 +515,10 @@ func (g *GitHub) RepositoryText() string {
 
 // ServiceView describes what a profile gives for one service, for the approval panel and the app.
 type ServiceView struct {
-	Kind   string   `json:"kind"`
-	Name   string   `json:"name,omitempty"`
+	Kind string `json:"kind"`
+	Name string `json:"name,omitempty"`
+	// Host is the site of the service, whose icon the app shows.
+	Host   string   `json:"host,omitempty"`
 	Title  string   `json:"title"`
 	Detail string   `json:"detail,omitempty"`
 	Rights []string `json:"rights,omitempty"`
@@ -517,7 +531,7 @@ type ServiceView struct {
 func (p *Profile) Services() []ServiceView {
 	var views []ServiceView
 	if g := p.GitHub; g != nil {
-		view := ServiceView{Kind: "github", Title: "GitHub", Away: g.Away}
+		view := ServiceView{Kind: "github", Title: "GitHub", Host: "github.com", Away: g.Away}
 		if g.Token != "" {
 			view.Detail, view.Rights, view.Weak = "A static token", []string{"all the rights of the token"}, true
 		} else {
@@ -531,7 +545,7 @@ func (p *Profile) Services() []ServiceView {
 	}
 	for _, name := range p.MCPNames() {
 		m := p.MCP[name]
-		view := ServiceView{Kind: "mcp", Name: name, Title: m.Title(), Detail: m.Detail(), Rights: append([]string{}, m.Scopes...), Away: m.Away}
+		view := ServiceView{Kind: "mcp", Name: name, Title: m.Title(), Host: m.Host(), Detail: m.Detail(), Rights: append([]string{}, m.Scopes...), Away: m.Away}
 		if len(m.AllowTools) > 0 {
 			view.Rights = append(view.Rights, "only the tools "+strings.Join(m.AllowTools, ", "))
 		}
@@ -587,7 +601,11 @@ func (p *Profile) Summary() string {
 	}
 	for _, name := range p.MCPNames() {
 		m := p.MCP[name]
-		parts = append(parts, fmt.Sprintf("%s %s (%s)", m.Title(), m.Detail(), strings.Join(m.Scopes, ", ")))
+		part := m.Title() + " " + m.Detail()
+		if len(m.Scopes) > 0 {
+			part += " (" + strings.Join(m.Scopes, ", ") + ")"
+		}
+		parts = append(parts, part)
 	}
 	if len(p.Secrets) > 0 {
 		names := make([]string, 0, len(p.Secrets))

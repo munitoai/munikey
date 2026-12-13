@@ -250,7 +250,7 @@ away = "lease"
 	if p.MCP["notion"].ClientID != "n-1" || p.MCP["notion"].URL != "https://mcp.notion.com/mcp" || p.MCP["linear"].Away != AwayLease {
 		t.Fatalf("the servers: %+v %+v", p.MCP["notion"], p.MCP["linear"])
 	}
-	if !strings.Contains(p.Summary(), "Linear as you") || !strings.Contains(p.Summary(), "notion as you") {
+	if !strings.Contains(p.Summary(), "Linear as you") || !strings.Contains(p.Summary(), "Notion as you") || strings.Contains(p.Summary(), "()") {
 		t.Fatalf("summary %q", p.Summary())
 	}
 	if _, err := ParseWith("[profiles.x.mcp.sentry]\n", conns); err == nil || !strings.Contains(err.Error(), "munikey connect mcp URL --name sentry") {

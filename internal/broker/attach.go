@@ -432,6 +432,19 @@ func (a *attachment) handler() http.Handler {
 	return mux
 }
 
+// executable is the program of this process, with its links resolved: the munikey command is often a link into the
+// app, and the clients live beside the program in the app. A program that moved away keeps the path it started from.
+func executable() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		return resolved, nil
+	}
+	return exe, nil
+}
+
 // FindClientBinary finds the sandbox client: in the file, or beside the broker as munikey-client-linux-<arch>.
 func FindClientBinary(cfg *config.Config, arch string) (string, error) {
 	if cfg != nil {
@@ -439,7 +452,7 @@ func FindClientBinary(cfg *config.Config, arch string) (string, error) {
 			return path, nil
 		}
 	}
-	exe, err := os.Executable()
+	exe, err := executable()
 	if err == nil {
 		candidate := filepath.Join(filepath.Dir(exe), "munikey-client-linux-"+arch)
 		if _, err := os.Stat(candidate); err == nil {

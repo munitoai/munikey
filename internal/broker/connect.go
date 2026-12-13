@@ -148,16 +148,18 @@ func keyView(name string, k *config.KeyConnection) ConnectionView {
 			title = preset.Title
 		}
 	}
-	return ConnectionView{Service: name, Kind: "key", Title: title, Connected: true, Since: k.Connected,
-		Detail: fmt.Sprintf("%s, in the header %s on %s", name, k.Header, k.Host)}
+	return ConnectionView{Service: name, Kind: "key", Host: k.Host, Title: title, Connected: true, Since: k.Connected,
+		Detail: k.Host + " · " + name}
 }
 
 // ConnectionView is what the app shows of one connection.
 type ConnectionView struct {
 	// Service is github, or the name of an MCP server.
-	Service   string    `json:"service"`
-	Kind      string    `json:"kind"`
-	URL       string    `json:"url,omitempty"`
+	Service string `json:"service"`
+	Kind    string `json:"kind"`
+	URL     string `json:"url,omitempty"`
+	// Host is the site of the service, whose icon the app shows.
+	Host      string    `json:"host,omitempty"`
 	Title     string    `json:"title"`
 	Connected bool      `json:"connected"`
 	Detail    string    `json:"detail,omitempty"`
@@ -287,14 +289,17 @@ func (c *Connector) Connections() ([]ConnectionView, error) {
 	if err != nil {
 		return nil, err
 	}
-	github := ConnectionView{Service: "github", Kind: "github", Title: "GitHub"}
+	github := ConnectionView{Service: "github", Kind: "github", Title: "GitHub", Host: "github.com"}
 	if g := conns.GitHub; g != nil {
 		github.Connected, github.Since = true, g.Connected
 		repositories := fmt.Sprintf("%d repositories", len(g.Repositories))
-		if g.All {
-			repositories = "each repository"
+		if len(g.Repositories) == 1 {
+			repositories = "1 repository"
 		}
-		github.Detail = fmt.Sprintf("The app %s on %s, %s", g.Slug, g.Owner, repositories)
+		if g.All {
+			repositories = "all repositories"
+		}
+		github.Detail = g.Owner + " · " + repositories
 		github.Manage = c.GitHubWeb + "/apps/" + g.Slug + "/installations/new"
 	}
 	views := []ConnectionView{github}
@@ -305,12 +310,13 @@ func (c *Connector) Connections() ([]ConnectionView, error) {
 	sort.Strings(names)
 	for _, name := range names {
 		m := conns.MCP[name]
-		title := name
-		if name == "linear" {
-			title = "Linear"
+		title := config.MCPTitle(name)
+		host := m.URL
+		if u, err := url.Parse(m.URL); err == nil && u.Host != "" {
+			host = u.Host
 		}
-		views = append(views, ConnectionView{Service: name, Kind: "mcp", URL: m.URL, Title: title, Connected: true, Since: m.Connected,
-			Detail: fmt.Sprintf("%s, as you, with %s", m.URL, strings.Join(m.Scopes, " and "))})
+		views = append(views, ConnectionView{Service: name, Kind: "mcp", URL: m.URL, Host: host, Title: title, Connected: true,
+			Since: m.Connected, Detail: host})
 	}
 	keys := make([]string, 0, len(conns.Keys))
 	for name := range conns.Keys {

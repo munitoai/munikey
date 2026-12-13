@@ -4,14 +4,18 @@ import SwiftUI
 
 enum WindowID {
     static let startGrant = "start-grant"
+    static let welcome = "welcome"
+    static let preview = "preview"
 }
 
-/// A menu bar app: it has no Dock icon, and its windows open from the menu bar item.
+/// A menu bar app: it has no Dock icon, and its windows open from the menu bar item. At its first launch, the welcome
+/// window installs it and connects the person's accounts.
 @main
 struct MunikeyApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     private let model = BrokerModel.shared
     private let loginItem = LoginItem.shared
+    private let command = CommandTool.shared
 
     var body: some Scene {
         MenuBarExtra {
@@ -30,17 +34,50 @@ struct MunikeyApp: App {
         .windowResizability(.contentSize)
         .defaultPosition(.center)
 
+        Window("Welcome to Munikey", id: WindowID.welcome) {
+            WelcomeView()
+                .environment(model)
+                .environment(loginItem)
+                .environment(command)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
+        .defaultLaunchBehavior(Preview.kind == nil && Installer.needsWelcome ? .presented : .suppressed)
+
+        Window("Munikey Preview", id: WindowID.preview) {
+            PreviewHost()
+                .environment(model)
+                .environment(loginItem)
+                .environment(command)
+        }
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(Preview.kind == nil ? .suppressed : .presented)
+
         Settings {
             SettingsView()
                 .environment(model)
                 .environment(loginItem)
+                .environment(command)
         }
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        MainActor.assumeIsolated { BrokerModel.shared.start() }
+        MainActor.assumeIsolated {
+            if Preview.kind != nil {
+                BrokerModel.shared.loadPreview()
+                NSApp.activate()
+                return
+            }
+            Task { @MainActor in
+                // A person who finished the welcome window and opens a new copy from Downloads gets the modal.
+                if !Installer.needsWelcome, await Installer.offerMove() { return }
+                BrokerModel.shared.start()
+                if Installer.needsWelcome { NSApp.activate() }
+            }
+        }
     }
 }
 

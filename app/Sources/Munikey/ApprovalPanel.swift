@@ -85,74 +85,81 @@ struct ApprovalView: View {
     @ViewState private var failure: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top, spacing: 14) {
+        VStack(spacing: 18) {
+            VStack(spacing: 8) {
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable()
-                    .frame(width: 56, height: 56)
+                    .frame(width: 64, height: 64)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title)
-                        .font(.title3.weight(.semibold))
-                    Text(subtitle)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                }
+                Text(title)
+                    .font(.title2.weight(.bold))
+                    .multilineTextAlignment(.center)
+                Text(subtitle)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
             if approval.coversAllSandboxes {
-                Label("This grant covers all sandboxes. Each sandbox that you attach gets these rights with no prompt.",
-                      systemImage: "exclamationmark.triangle.fill")
+                Label("Each sandbox that you attach gets these rights with no prompt.", systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(10)
+                    .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.orange.opacity(0.1), in: .rect(cornerRadius: 8))
+                    .background(.orange.opacity(0.12), in: .rect(cornerRadius: 14, style: .continuous))
             }
             if let services = approval.services, !services.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     ForEach(services, id: \.self) { ServiceRow(service: $0) }
                 }
-                .padding(12)
+                .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 8))
+                .background(.fill.quinary, in: .rect(cornerRadius: 18, style: .continuous))
             }
             if let failure {
-                Label(failure, systemImage: "exclamationmark.circle")
+                Label(failure, systemImage: "exclamationmark.circle.fill")
                     .font(.callout)
                     .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 10) {
+            VStack(spacing: 10) {
+                GlassEffectContainer(spacing: 10) {
+                    HStack(spacing: 10) {
+                        Button(role: .cancel) {
+                            Task { await model.deny(approval) }
+                        } label: {
+                            Text("Deny").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.glass)
+                        .keyboardShortcut(.cancelAction)
+                        Button {
+                            Task {
+                                working = true
+                                failure = await model.approve(approval)
+                                working = false
+                            }
+                        } label: {
+                            Label(Authenticator.approveTitle, systemImage: Authenticator.approveSymbol)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.glassProminent)
+                        .keyboardShortcut(.defaultAction)
+                    }
+                    .controlSize(.large)
+                    .disabled(working)
+                }
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     Text(countdown(at: context.date))
-                        .font(.callout)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.tertiary)
                 }
-                Spacer()
-                Button("Deny", role: .cancel) {
-                    Task { await model.deny(approval) }
-                }
-                .keyboardShortcut(.cancelAction)
-                .disabled(working)
-                Button {
-                    Task {
-                        working = true
-                        failure = await model.approve(approval)
-                        working = false
-                    }
-                } label: {
-                    Label(Authenticator.approveTitle, systemImage: Authenticator.approveSymbol)
-                }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
-                .disabled(working)
             }
         }
-        .padding(20)
-        .padding(.top, 8)
-        .frame(width: 460)
+        .padding(.horizontal, 24)
+        .padding(.top, 30)
+        .padding(.bottom, 18)
+        .frame(width: 420)
     }
 
     private var title: String {

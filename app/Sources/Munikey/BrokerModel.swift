@@ -26,6 +26,11 @@ final class BrokerModel {
     /// The service whose flow waits for the browser.
     private(set) var connecting: String?
     var connectError: String?
+    /// The preview shows sample data, and never reaches a service.
+    private(set) var isPreview = false
+
+    /// The person connected an account, or wrote a profile.
+    var isSetUp: Bool { !profiles.isEmpty || connections.contains { $0.connected } }
     /// The open questions, oldest first. The panel shows the first one.
     private(set) var approvals: [Approval] = []
     var lastError: String?
@@ -94,6 +99,7 @@ final class BrokerModel {
     }
 
     func refresh() async {
+        guard !isPreview else { return }
         do {
             grants = try await client.grants().sorted { $0.expires < $1.expires }
             status = try await client.status()
@@ -103,6 +109,7 @@ final class BrokerModel {
     }
 
     func loadProfiles() async {
+        guard !isPreview else { return }
         do {
             profiles = try await client.profiles()
             profilesError = nil
@@ -113,6 +120,7 @@ final class BrokerModel {
     }
 
     func loadConnections() async {
+        guard !isPreview else { return }
         connections = (try? await client.connections()) ?? []
     }
 
@@ -167,6 +175,7 @@ final class BrokerModel {
     }
 
     func loadAudit() async {
+        guard !isPreview else { return }
         audit = ((try? await client.audit()) ?? []).reversed()
     }
 
@@ -223,5 +232,17 @@ final class BrokerModel {
         return approval.coversAllSandboxes
             ? String(localized: "give the profile “\(approval.profile)” to all sandboxes for \(length)")
             : String(localized: "give the profile “\(approval.profile)” to \(approval.target) for \(length)")
+    }
+
+    /// Fills the model with sample data for the preview of the design.
+    func loadPreview() {
+        isPreview = true
+        connection = .connected
+        let sample = PreviewData()
+        status = sample.status
+        grants = sample.grants
+        profiles = sample.profiles
+        connections = sample.connections
+        approvals = sample.approvals
     }
 }
