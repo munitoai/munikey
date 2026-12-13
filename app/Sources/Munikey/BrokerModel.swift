@@ -142,6 +142,20 @@ final class BrokerModel {
         await loadProfiles()
     }
 
+    /// Keeps an API key in the Keychain. Returns false when the broker refused it.
+    func addKey(_ request: KeyRequest) async -> Bool {
+        connectError = nil
+        do {
+            _ = try await client.addKey(request)
+        } catch {
+            connectError = error.localizedDescription
+            return false
+        }
+        await loadConnections()
+        await loadProfiles()
+        return true
+    }
+
     func disconnect(service: String) async {
         do {
             try await client.disconnect(service: service)

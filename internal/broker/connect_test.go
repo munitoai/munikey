@@ -266,3 +266,55 @@ func TestAnMCPServerIsNamedAfterItsHost(t *testing.T) {
 		}
 	}
 }
+
+func TestAnAPIKeyGoesToTheKeychainAndItsRuleToTheProfile(t *testing.T) {
+	dir := t.TempDir()
+	conn := NewConnector(dir, filepath.Join(dir, "munikey.toml"))
+	conn.SecretRef = func(name string) string { return "file:" + filepath.Join(dir, "secrets", name) }
+	ctx := context.Background()
+	if _, err := conn.AddKey(ctx, KeyRequest{Preset: "openai", Key: " sk-the-key\n"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.AddKey(ctx, KeyRequest{Name: "ACME_TOKEN", Host: "api.acme.dev", Key: "acme-key"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []KeyRequest{
+		{Name: "ACME_TOKEN", Host: "api.acme.dev:443", Key: "k"},
+		{Name: "acme token", Host: "api.acme.dev", Key: "k"},
+		{Name: "ACME_TOKEN", Host: "api.acme.dev", Value: "Bearer {secret:OTHER}", Key: "k"},
+		{Preset: "openai"},
+		{Preset: "nobody", Key: "k"},
+	} {
+		if _, err := conn.AddKey(ctx, bad); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+	if stored, _ := os.ReadFile(filepath.Join(dir, "secrets", "key-OPENAI_API_KEY")); string(stored) != "sk-the-key" {
+		t.Fatalf("the stored key %q", stored)
+	}
+	if saved, _ := os.ReadFile(config.ConnectionsPath(filepath.Join(dir, "munikey.toml"))); strings.Contains(string(saved), "sk-the-key") {
+		t.Fatal("connections.json holds the key")
+	}
+	views, _ := conn.Connections()
+	if len(views) != 3 || views[1].Title != "ACME_TOKEN" || views[2].Title != "OpenAI" || views[2].Kind != "key" {
+		t.Fatalf("connections %+v", views)
+	}
+
+	// With no file, the profile dev adds each key to the requests to its host, and gives the sandbox a placeholder.
+	cfg, err := config.Load(filepath.Join(dir, "munikey.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := cfg.Profile("dev")
+	if !p.Egress || p.Placeholders()["OPENAI_API_KEY"] != config.Placeholder || p.Placeholders()["ACME_TOKEN"] != config.Placeholder ||
+		strings.Join(p.EgressHosts(), ",") != "api.acme.dev,api.openai.com" {
+		t.Fatalf("the profile dev: %+v %v", p.HTTP, p.Placeholders())
+	}
+
+	if err := conn.Disconnect(ctx, "OPENAI_API_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "secrets", "key-OPENAI_API_KEY")); !os.IsNotExist(err) {
+		t.Fatalf("the key stayed: %v", err)
+	}
+}
