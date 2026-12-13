@@ -43,20 +43,25 @@ your machine                                                 a remote sandbox
 
 ## While your machine sleeps
 
-Each service in a profile has an away mode:
+Each profile has an away mode, `away = "lease"` or `away = "tunnel"`. GitHub and each MCP server can set their own.
 
-| | tunnel (the default) | lease |
+| | lease (the profile `dev`) | tunnel (a profile of a file, by default) |
 |---|---|---|
-| While your machine sleeps | the service stops | it works until the lease ends: one hour for GitHub, and the life of the access token for an MCP server |
-| What stays in the sandbox | nothing | the last token, in the memory of the client daemon, until it ends |
-| The filter of MCP tools | applied by Munikey | applied by the client in the sandbox |
+| While your machine sleeps | each service works until its lease ends | each service stops |
+| GitHub | a token for up to one hour, because GitHub ends each token after one hour | stops |
+| An MCP server | its access token, until the token ends | stops |
+| An API key or a secret | the key, until the grant ends | stops |
+| What stays in the sandbox | each credential, in the memory of the client daemon, until it ends | nothing |
+| The filter of MCP tools | applied by the client in the sandbox, which refuses each tool that asks | applied by Munikey |
 
-The client daemon keeps each token in its memory, and never writes one to a disk. In tunnel mode, it gives a token
-again only while Munikey answered in the last 30 seconds. While Munikey answers, it gets a new lease 30 minutes
-before the old one ends, so a lease is ready when your machine sleeps.
+The client daemon keeps each credential in its memory, and never writes one to a disk. In tunnel mode, it gives a
+credential again only while Munikey answered in the last 30 seconds. While Munikey answers, it gets a new lease 30
+minutes before the old one ends, so a lease is ready when your machine sleeps. Munikey refreshes the token of an MCP
+server first when the token ends sooner than that.
 
 When a grant ends early, Munikey revokes each lease that it gave, where the service can revoke it, and the daemon
-drops each credential of the grant. A static secret is never a lease.
+drops each credential of the grant. An API key cannot be revoked that way: in lease mode, a copy of it outlives the
+grant.
 
 ## Egress
 
@@ -154,8 +159,8 @@ munikey connect key munito --from munito-login   # the key that munito login sav
 - **An API key:** you paste it once. It goes to your Keychain, the sandbox gets a placeholder in `OPENAI_API_KEY`,
   and the egress proxy puts the key in each request to `api.openai.com`.
 
-With no file of profiles, the profile `dev` gives each connected account: GitHub, with the egress proxy and a lease of
-one hour, each MCP server, and each API key. `munikey connections` shows what is connected, and `munikey disconnect`
+With no file of profiles, the profile `dev` gives each connected account in lease mode: GitHub with the egress proxy,
+each MCP server, and each API key. `munikey connections` shows what is connected, and `munikey disconnect`
 deletes it.
 
 Edit profiles in the app, under **Settings > Profiles**: the repositories and the permissions of GitHub, the MCP servers

@@ -36,8 +36,11 @@ profile, for a limited time, after one approval.
 - **An agent that a prompt injection steers can misuse the rights inside a grant.** Keep profiles narrow, and make
   destructive tools ask.
 - **The provider of a sandbox controls the VM**, and can read its memory.
-- **A static credential, once given to a command, can be copied.** Munikey marks static credentials as weaker,
-  and never gives one as a lease.
+- **A static credential, once given to a command, can be copied.** Munikey marks static credentials as weaker. In
+  lease mode, the client daemon keeps each API key until the grant ends, and a copy outlives the grant.
+- **An MCP lease carries all the rights of your sign-in.** It is the access token that Munikey uses, and the client in
+  the sandbox applies the filter of tools. A process that reads the memory of the daemon can skip the filter. Use
+  tunnel mode for a server whose filter must hold.
 - **The sandbox user can read what the client daemon holds**: the credentials of the grant in its memory, and the
   key of the CA of the egress proxy in `~/.munikey`. Root can too. Egress keeps a credential out of the agent's
   environment and transcripts, not out of reach of that user.

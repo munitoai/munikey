@@ -251,6 +251,12 @@ type Tokens struct {
 
 // Access returns an access token that lives at least five more minutes.
 func (t *Tokens) Access(ctx context.Context) (TokenSet, error) {
+	return t.AccessFor(ctx, 5*time.Minute)
+}
+
+// AccessFor returns an access token that lives at least the given time, and refreshes when the current one does not.
+// A lease asks for more than five minutes, so each renewal of the client gets a newer token.
+func (t *Tokens) AccessFor(ctx context.Context, life time.Duration) (TokenSet, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.set == nil {
@@ -260,7 +266,7 @@ func (t *Tokens) Access(ctx context.Context) (TokenSet, error) {
 		}
 		t.set = &set
 	}
-	if t.OAuth.Now().Add(5 * time.Minute).Before(t.set.ExpiresAt) {
+	if t.OAuth.Now().Add(life).Before(t.set.ExpiresAt) {
 		return *t.set, nil
 	}
 	return t.refresh(ctx)

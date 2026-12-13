@@ -106,7 +106,9 @@ func (s *Services) MCPLease(ctx context.Context, g *grant, name string) (wire.To
 	if m.Away != config.AwayLease {
 		return wire.TokenResponse{}, refusal(fmt.Sprintf("in tunnel mode the token of %s stays with Munikey: use the MCP endpoint", name))
 	}
-	set, err := s.MCPTokens(g, name).Access(ctx)
+	// The client asks again 30 minutes before the end of a lease. A token that ends sooner is refreshed first, so the
+	// renewal gets a newer token, and the sandbox keeps one while the Mac sleeps.
+	set, err := s.MCPTokens(g, name).AccessFor(ctx, wire.LeaseRenewal+5*time.Minute)
 	if err != nil {
 		return wire.TokenResponse{}, err
 	}

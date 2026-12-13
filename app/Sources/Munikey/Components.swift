@@ -12,7 +12,7 @@ struct ServiceRow: View {
             HStack(spacing: 4) {
                 if service.isLease {
                     Badge(String(localized: "Lease"), color: .blue)
-                        .help(Text("While your Mac sleeps, the sandbox keeps a short credential until it ends."))
+                        .help(Text("While your Mac sleeps, the sandbox keeps this credential in memory until the credential or the grant ends."))
                 }
                 if service.isWeak {
                     Badge(String(localized: "Static"), color: .orange)

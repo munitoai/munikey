@@ -39,6 +39,10 @@ const (
 	MCPAddress = "127.0.0.1:8719"
 	// ProxyAddress is where the client serves the egress proxy.
 	ProxyAddress = "127.0.0.1:8720"
+
+	// LeaseRenewal is how long before its end the client asks for a new lease while the broker answers. The broker
+	// gives a lease that lives longer than this, so each renewal gets a newer one.
+	LeaseRenewal = 30 * time.Minute
 )
 
 // GrantFile is what the broker writes into the sandbox when it attaches a grant.
@@ -57,7 +61,10 @@ type Services struct {
 	GitHub  *GitHub         `json:"github,omitempty"`
 	MCP     map[string]*MCP `json:"mcp,omitempty"`
 	Secrets []string        `json:"secrets,omitempty"`
-	Egress  *Egress         `json:"egress,omitempty"`
+	// SecretsAway is the mode of the secrets and the API keys: with lease, the client keeps each one in memory and
+	// uses it while the broker is away, until the grant ends.
+	SecretsAway string  `json:"secrets_away,omitempty"`
+	Egress      *Egress `json:"egress,omitempty"`
 }
 
 // Egress is what the proxy in the sandbox adds to requests, and the variables that the shells get.
@@ -110,6 +117,8 @@ type SecretRequest struct {
 
 type SecretResponse struct {
 	Value string `json:"value"`
+	// Lease says that the client may keep the secret and use it while the broker is away, until the grant ends.
+	Lease bool `json:"lease,omitempty"`
 }
 
 // Problem is the body of each refusal.

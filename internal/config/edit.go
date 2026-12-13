@@ -16,27 +16,27 @@ import (
 // ProfileEdit is what the app edits of a profile. The rest of the profile, such as a static token or a secret of
 // Infisical, stays as the file has it, and Custom names it.
 type ProfileEdit struct {
-	Name     string              `json:"name"`
-	MaxGrant string              `json:"max_grant"`
-	Egress   bool                `json:"egress"`
-	GitHub   *GitHubEdit         `json:"github,omitempty"`
-	MCP      map[string]*MCPEdit `json:"mcp,omitempty"`
-	Keys     []string            `json:"keys,omitempty"`
-	Custom   []string            `json:"custom,omitempty"`
+	Name     string `json:"name"`
+	MaxGrant string `json:"max_grant"`
+	// Away is tunnel or lease: what the sandbox keeps while this Mac sleeps.
+	Away   string              `json:"away"`
+	Egress bool                `json:"egress"`
+	GitHub *GitHubEdit         `json:"github,omitempty"`
+	MCP    map[string]*MCPEdit `json:"mcp,omitempty"`
+	Keys   []string            `json:"keys,omitempty"`
+	Custom []string            `json:"custom,omitempty"`
 }
 
 // GitHubEdit narrows the GitHub App of the connection. With no repositories, the profile gives each one.
 type GitHubEdit struct {
 	Repositories []string          `json:"repositories,omitempty"`
 	Permissions  map[string]string `json:"permissions,omitempty"`
-	Away         string            `json:"away"`
 }
 
 type MCPEdit struct {
 	AllowTools []string `json:"allow_tools,omitempty"`
 	DenyTools  []string `json:"deny_tools,omitempty"`
 	AskTools   []string `json:"ask_tools,omitempty"`
-	Away       string   `json:"away"`
 }
 
 // LoadRaw reads the file as written, with no connection filled in and no check, for an edit. With no file, it gives
@@ -106,12 +106,22 @@ func (c *Config) Edits() []ProfileEdit {
 }
 
 func (p *Profile) edit(name string) ProfileEdit {
-	e := ProfileEdit{Name: name, Egress: p.Egress, Keys: append([]string{}, p.Keys...)}
+	e := ProfileEdit{Name: name, Away: p.Away, Egress: p.Egress, Keys: append([]string{}, p.Keys...)}
+	if e.Away == "" {
+		e.Away = AwayTunnel
+	}
+	// A service with a mode of its own keeps it. The app edits only the mode of the whole profile.
+	own := func(service, away string) {
+		if away != "" && away != e.Away {
+			e.Custom = append(e.Custom, fmt.Sprintf("%s in %s mode", service, away))
+		}
+	}
 	if p.MaxGrant.Duration > 0 {
 		e.MaxGrant = p.MaxGrant.String()
 	}
 	if g := p.GitHub; g != nil {
-		e.GitHub = &GitHubEdit{Repositories: g.Repositories, Permissions: g.Permissions, Away: g.Away}
+		e.GitHub = &GitHubEdit{Repositories: g.Repositories, Permissions: g.Permissions}
+		own("GitHub", g.Away)
 		switch {
 		case g.Token != "":
 			e.Custom = append(e.Custom, "a static GitHub token")
@@ -126,7 +136,8 @@ func (p *Profile) edit(name string) ProfileEdit {
 		if m == nil {
 			m = &MCP{}
 		}
-		e.MCP[server] = &MCPEdit{AllowTools: m.AllowTools, DenyTools: m.DenyTools, AskTools: m.AskTools, Away: m.Away}
+		e.MCP[server] = &MCPEdit{AllowTools: m.AllowTools, DenyTools: m.DenyTools, AskTools: m.AskTools}
+		own(MCPTitle(server), m.Away)
 		if m.ClientID != "" {
 			e.Custom = append(e.Custom, "an OAuth client of its own for "+server)
 		}
@@ -176,6 +187,12 @@ func (c *Config) Apply(old string, e ProfileEdit) error {
 			return err
 		}
 	}
+	if e.Away != "" {
+		if err := checkAway(e.Away); err != nil {
+			return err
+		}
+	}
+	p.Away = e.Away
 	p.Egress = e.Egress
 	if e.GitHub == nil {
 		p.GitHub = nil
@@ -183,7 +200,7 @@ func (c *Config) Apply(old string, e ProfileEdit) error {
 		if p.GitHub == nil {
 			p.GitHub = &GitHub{}
 		}
-		p.GitHub.Repositories, p.GitHub.Permissions, p.GitHub.Away = e.GitHub.Repositories, e.GitHub.Permissions, e.GitHub.Away
+		p.GitHub.Repositories, p.GitHub.Permissions = e.GitHub.Repositories, e.GitHub.Permissions
 	}
 	for server := range p.MCP {
 		if _, kept := e.MCP[server]; !kept {
@@ -199,7 +216,7 @@ func (c *Config) Apply(old string, e ProfileEdit) error {
 			m = &MCP{}
 			p.MCP[server] = m
 		}
-		m.AllowTools, m.DenyTools, m.AskTools, m.Away = edit.AllowTools, edit.DenyTools, edit.AskTools, edit.Away
+		m.AllowTools, m.DenyTools, m.AskTools = edit.AllowTools, edit.DenyTools, edit.AskTools
 	}
 	p.Keys = e.Keys
 	c.Profiles[e.Name] = p

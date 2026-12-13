@@ -54,7 +54,10 @@ type Client struct {
 type Profile struct {
 	Name     string   `toml:"-"`
 	MaxGrant Duration `toml:"max_grant,omitempty"`
-	GitHub   *GitHub  `toml:"github,omitempty"`
+	// Away says what the sandbox keeps while this Mac sleeps: tunnel, nothing, or lease, each credential in the memory
+	// of its client until the credential or the grant ends. GitHub and each MCP server can choose their own.
+	Away   string  `toml:"away,omitempty"`
+	GitHub *GitHub `toml:"github,omitempty"`
 	// MCP holds the remote MCP servers of the profile, by name.
 	MCP     map[string]*MCP   `toml:"mcp,omitempty"`
 	Secrets map[string]string `toml:"secrets,omitempty"`
@@ -313,6 +316,12 @@ func (p *Profile) check() error {
 	if p.GitHub == nil && len(p.MCP) == 0 && len(p.Secrets) == 0 {
 		return fmt.Errorf("it gives nothing: add github, mcp, keys or secrets")
 	}
+	if p.Away == "" {
+		p.Away = AwayTunnel
+	}
+	if err := checkAway(p.Away); err != nil {
+		return err
+	}
 	for _, name := range p.Keys {
 		if _, ok := p.Secrets[name]; !ok {
 			return fmt.Errorf("no connected key %s: run munikey connect key", name)
@@ -323,7 +332,11 @@ func (p *Profile) check() error {
 			g.API = "https://api.github.com"
 		}
 		if g.Away == "" {
-			g.Away = AwayTunnel
+			g.Away = p.Away
+			// A static token stays with Munikey unless its own section asks for a lease, which the check refuses.
+			if g.Token != "" {
+				g.Away = AwayTunnel
+			}
 		}
 		if err := checkAway(g.Away); err != nil {
 			return fmt.Errorf("github: %w", err)
@@ -344,7 +357,7 @@ func (p *Profile) check() error {
 		}
 	}
 	for _, name := range p.MCPNames() {
-		if err := p.MCP[name].check(); err != nil {
+		if err := p.MCP[name].check(p.Away); err != nil {
 			return fmt.Errorf("mcp %s: %w", name, err)
 		}
 	}
@@ -378,7 +391,7 @@ func (p *Profile) MCPNames() []string {
 	return names
 }
 
-func (m *MCP) check() error {
+func (m *MCP) check(away string) error {
 	if !MCPName(m.Name) {
 		return fmt.Errorf("the name must be lowercase letters, digits and dashes")
 	}
@@ -392,7 +405,7 @@ func (m *MCP) check() error {
 		m.Callback = "http://127.0.0.1:8721/callback"
 	}
 	if m.Away == "" {
-		m.Away = AwayTunnel
+		m.Away = away
 	}
 	if err := checkAway(m.Away); err != nil {
 		return err
@@ -576,12 +589,12 @@ func (p *Profile) Services() []ServiceView {
 	for _, name := range p.Keys {
 		host := p.keyHost(name)
 		views = append(views, ServiceView{Kind: "key", Name: name, Title: KeyTitle(name, host), Host: host, Detail: name,
-			Rights: []string{"added to each request to " + host}, Weak: true})
+			Rights: []string{"added to each request to " + host}, Away: p.Away, Weak: true})
 	}
 	if len(others) > 0 {
 		sort.Strings(others)
 		views = append(views, ServiceView{Kind: "secrets", Title: "Secrets", Detail: strings.Join(others, ", "),
-			Rights: []string{"one command at a time"}, Weak: true})
+			Rights: []string{"one command at a time"}, Away: p.Away, Weak: true})
 	}
 	if hosts := p.EgressHosts(); len(hosts) > 0 {
 		views = append(views, ServiceView{Kind: "egress", Title: "Egress", Detail: strings.Join(hosts, ", "),

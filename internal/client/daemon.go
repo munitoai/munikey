@@ -37,12 +37,13 @@ const (
 	// margin is how long before its end the daemon stops giving a token while the broker answers.
 	margin = 5 * time.Minute
 	// renewal is how long before its end the daemon gets a new lease while the broker answers.
-	renewal = 30 * time.Minute
+	renewal = wire.LeaseRenewal
 )
 
 // Daemon keeps the credentials of the current grant in memory, and nowhere else. It reuses a credential only while
-// the broker answers, except a lease, which it uses until its end. It reads the grant file again on each request, so a
-// new grant replaces the old one, and the end of a grant drops each credential.
+// the broker answers, except a lease, which it uses until its end: a token until the token ends, and a secret until the
+// grant ends. It reads the grant file again on each request, so a new grant replaces the old one, and the end of a
+// grant drops each credential.
 type Daemon struct {
 	Dir string
 	Now func() time.Time
@@ -56,6 +57,8 @@ type Daemon struct {
 type entry struct {
 	token wire.TokenResponse
 	value string
+	// lease marks a secret that the daemon may use while the broker is away.
+	lease bool
 	got   time.Time
 }
 
@@ -149,26 +152,38 @@ func (d *Daemon) missed(c *Client, err error) {
 	d.mu.Unlock()
 }
 
-// Secret gives one static secret. A secret is never a lease, so it needs the broker.
+// Secret gives one static secret. While the broker answers, the daemon asks it again every five minutes, so a changed
+// or removed secret reaches the sandbox. While the broker is away, only a lease works.
 func (d *Daemon) Secret(ctx context.Context, name string) (string, error) {
 	c, err := d.current()
 	if err != nil {
 		return "", err
 	}
 	key := "secret " + name
-	if e, ok := d.cached(c, key); ok && d.Now().Sub(e.got) < reuse {
-		if d.answers(ctx, c) {
+	e, cached := d.cached(c, key)
+	if cached {
+		// The probe comes first, so a request never waits on a broker that went away.
+		switch {
+		case d.answers(ctx, c):
+			if d.Now().Sub(e.got) < reuse {
+				return e.value, nil
+			}
+		case e.lease:
 			return e.value, nil
+		default:
+			return "", ErrAway
 		}
-		return "", ErrAway
 	}
-	value, err := c.Secret(ctx, name)
+	answer, err := c.SecretLease(ctx, name)
 	if err != nil {
 		d.missed(c, err)
+		if errors.Is(err, ErrAway) && cached && e.lease {
+			return e.value, nil
+		}
 		return "", err
 	}
-	d.store(c, key, entry{value: value})
-	return value, nil
+	d.store(c, key, entry{value: answer.Value, lease: answer.Lease})
+	return answer.Value, nil
 }
 
 func (d *Daemon) cached(c *Client, key string) (entry, bool) {
@@ -244,7 +259,8 @@ func (d *Daemon) lease(c *Client, service, repository string) (wire.TokenRespons
 }
 
 // keep gets a new lease of each service whose profile chose a lease, when the one that the daemon has ends within 30
-// minutes. A lease is then ready when the person's machine sleeps.
+// minutes, and each leased secret that the daemon does not have yet. A lease is then ready when the person's machine
+// sleeps.
 func (d *Daemon) keep(ctx context.Context) {
 	c, err := d.current()
 	if err != nil {
@@ -258,6 +274,22 @@ func (d *Daemon) keep(ctx context.Context) {
 			log.Printf("lease of %s: %v", service, err)
 		}
 	}
+	for _, name := range leaseSecrets(c.Grant.Services) {
+		if _, ok := d.cached(c, "secret "+name); ok {
+			continue
+		}
+		if _, err := d.Secret(ctx, name); err != nil && !errors.Is(err, ErrAway) {
+			log.Printf("lease of the secret %s: %v", name, err)
+		}
+	}
+}
+
+// leaseSecrets are the secrets that the client keeps while the broker is away, when the profile chose a lease.
+func leaseSecrets(s wire.Services) []string {
+	if s.SecretsAway != "lease" {
+		return nil
+	}
+	return s.Secrets
 }
 
 // leaseServices are the services whose profile chose a lease: github, and mcp:NAME for each such MCP server.
@@ -314,6 +346,11 @@ func (d *Daemon) status(ctx context.Context) Status {
 	for _, service := range leaseServices(c.Grant.Services) {
 		if lease, ok := d.lease(c, service, ""); ok {
 			st.Leases = append(st.Leases, LeaseStatus{Service: service, Expires: lease.ExpiresAt})
+		}
+	}
+	for _, name := range leaseSecrets(c.Grant.Services) {
+		if e, ok := d.cached(c, "secret "+name); ok && e.lease {
+			st.Leases = append(st.Leases, LeaseStatus{Service: "secret:" + name, Expires: c.Grant.Expires})
 		}
 	}
 	for _, rule := range d.rules() {
