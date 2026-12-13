@@ -237,3 +237,69 @@ func TestTheStdioBridgeCarriesEachMessageAndKeepsTheSession(t *testing.T) {
 		t.Fatalf("sessions %q", sessions)
 	}
 }
+
+func TestWireGivesEachAgentTheServerOnceAndUnwireTakesOnlyItsOwn(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	bin := filepath.Join(home, ".local", "bin")
+	_ = os.MkdirAll(bin, 0o755)
+	calls := filepath.Join(home, "claude-calls")
+	// A fake Claude Code: it has no server at first, and records each call.
+	_ = os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\necho \"$*\" >> "+calls+"\n[ \"$2\" = get ] && exit 1\nexit 0\n"), 0o755)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	_ = os.MkdirAll(filepath.Join(home, ".codex"), 0o700)
+	_ = os.WriteFile(filepath.Join(home, ".codex", "config.toml"), []byte("# my settings\nmodel = \"gpt-5\"\n"), 0o600)
+	_ = os.MkdirAll(filepath.Join(home, ".cursor"), 0o700)
+	_ = os.WriteFile(filepath.Join(home, ".cursor", "mcp.json"), []byte(`{"mcpServers":{"other":{"command":"x"}}}`), 0o600)
+	_ = os.MkdirAll(filepath.Join(home, ".gemini"), 0o700)
+	_ = os.WriteFile(filepath.Join(home, ".gemini", "settings.json"), []byte(`{"theme":"dark","mcpServers":{"linear":{"url":"https://mine"}}}`), 0o600)
+
+	const self = "/root/.munikey/bin/munikey-client"
+	var out strings.Builder
+	if err := Wire(context.Background(), dir, self, []string{"linear"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if err := Wire(context.Background(), dir, self, []string{"linear"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	codex, _ := os.ReadFile(filepath.Join(home, ".codex", "config.toml"))
+	if !strings.HasPrefix(string(codex), "# my settings\nmodel = \"gpt-5\"\n") || strings.Count(string(codex), "[mcp_servers.linear]") != 1 ||
+		!strings.Contains(string(codex), `command = "`+self+`"`) {
+		t.Fatalf("codex:\n%s", codex)
+	}
+	cursor, _ := os.ReadFile(filepath.Join(home, ".cursor", "mcp.json"))
+	if !strings.Contains(string(cursor), `"other"`) || !strings.Contains(string(cursor), self) {
+		t.Fatalf("cursor: %s", cursor)
+	}
+	gemini, _ := os.ReadFile(filepath.Join(home, ".gemini", "settings.json"))
+	if !strings.Contains(string(gemini), "https://mine") || strings.Contains(string(gemini), self) {
+		t.Fatalf("gemini kept its own server? %s", gemini)
+	}
+	recorded, _ := os.ReadFile(calls)
+	if strings.Count(string(recorded), "mcp add --scope user linear -- "+self+" mcp linear") != 1 {
+		t.Fatalf("claude calls:\n%s", recorded)
+	}
+
+	if err := Unwire(context.Background(), dir, self, &out); err != nil {
+		t.Fatal(err)
+	}
+	codex, _ = os.ReadFile(filepath.Join(home, ".codex", "config.toml"))
+	if string(codex) != "# my settings\nmodel = \"gpt-5\"\n" {
+		t.Fatalf("codex after unwire:\n%q", codex)
+	}
+	cursor, _ = os.ReadFile(filepath.Join(home, ".cursor", "mcp.json"))
+	if !strings.Contains(string(cursor), `"other"`) || strings.Contains(string(cursor), self) {
+		t.Fatalf("cursor after unwire: %s", cursor)
+	}
+	gemini, _ = os.ReadFile(filepath.Join(home, ".gemini", "settings.json"))
+	if !strings.Contains(string(gemini), "https://mine") {
+		t.Fatalf("unwire took the person's own server: %s", gemini)
+	}
+	recorded, _ = os.ReadFile(calls)
+	if !strings.Contains(string(recorded), "mcp remove --scope user linear") {
+		t.Fatalf("claude calls:\n%s", recorded)
+	}
+	if _, err := os.Stat(filepath.Join(dir, wiredName)); !os.IsNotExist(err) {
+		t.Fatalf("the record stayed: %v", err)
+	}
+}

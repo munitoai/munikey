@@ -121,11 +121,48 @@ public struct StartRequest: Codable, Sendable, Hashable {
     }
 }
 
+/// An account that Munikey connected: a GitHub App of the person, or a Linear sign-in.
+public struct ConnectionInfo: Codable, Sendable, Hashable, Identifiable {
+    public var service: String
+    public var title: String
+    public var connected: Bool
+    public var detail: String?
+    /// The page where the person changes the repositories of the GitHub App.
+    public var manage: String?
+    public var since: Date?
+
+    public var id: String { service }
+}
+
+/// One run of munikey connect, which ends in the browser.
+public struct ConnectFlow: Codable, Sendable, Hashable {
+    public var state: String
+    public var service: String
+    public var url: String?
+    /// waiting, done or failed.
+    public var status: String
+    public var detail: String?
+    public var error: String?
+
+    public var isWaiting: Bool { status == "waiting" }
+}
+
+public struct ConnectRequest: Codable, Sendable, Hashable {
+    public var service: String
+    public var owner: String?
+
+    public init(service: String, owner: String?) {
+        self.service = service
+        self.owner = owner
+    }
+}
+
 /// One event of the broker's stream.
 public enum BrokerEvent: Sendable, Hashable {
     case approval(Approval)
     case approvalClosed(String)
     case grantsChanged
+    case connectionsChanged
     case unknown(String)
 }
 

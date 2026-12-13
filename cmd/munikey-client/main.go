@@ -25,6 +25,8 @@ Usage:
                                             the daemon: leases, MCP and the egress proxy
   munikey-client env                        the shell variables of the egress proxy, for eval
   munikey-client mcp linear                 the Linear MCP server of the grant, over stdio
+  munikey-client wire linear                add the MCP server to each agent of this user
+  munikey-client unwire                     remove what wire added
   munikey-client git get|store|erase        a credential helper of git, for github.com
   munikey-client token github|linear [--repo OWNER/NAME]
   munikey-client exec [--github-env GH_TOKEN] [--linear-env NAME] [--secret NAME|ENV=NAME]... -- COMMAND...
@@ -56,6 +58,8 @@ func main() {
 		err = serve(ctx, dir, os.Args[2:])
 	case "mcp":
 		err = mcpStdio(ctx, dir, os.Args[2:])
+	case "wire", "unwire":
+		err = wireAgents(ctx, dir, os.Args[1], os.Args[2:])
 	case "env":
 		err = client.Env(dir, os.Stdout, func() error { _, err := client.Start(dir); return err })
 	case "status":
@@ -141,6 +145,24 @@ func credentials(dir string) (client.Credentials, error) {
 		return local, nil
 	}
 	return c, nil
+}
+
+func wireAgents(ctx context.Context, dir, action string, servers []string) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, client.WireTimeout)
+	defer cancel()
+	if action == "unwire" {
+		return client.Unwire(ctx, dir, self, os.Stdout)
+	}
+	for _, server := range servers {
+		if server != "linear" {
+			return fmt.Errorf("no MCP server %q: wire knows linear", server)
+		}
+	}
+	return client.Wire(ctx, dir, self, servers, os.Stdout)
 }
 
 func mcpStdio(ctx context.Context, dir string, args []string) error {

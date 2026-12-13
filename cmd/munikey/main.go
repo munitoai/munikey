@@ -35,19 +35,24 @@ var version = "dev"
 const usage = `munikey gives agents in remote sandboxes short, scoped credentials from this machine.
 
 Usage:
-  munikey grant start --profile NAME (--target SSH_DESTINATION | --all) [--for 8h]
+  munikey connect github [--org NAME]                         make your own GitHub App in two clicks
+  munikey connect linear                                      sign in to Linear's MCP server
+  munikey connections                                         show the connected accounts
+  munikey disconnect github|linear
+  munikey grant start [--profile NAME] (--target SSH_DESTINATION | --all) [--for 8h]
   munikey grant list
   munikey grant revoke GRANT_ID
   munikey attach --target SSH_DESTINATION [--profile NAME]   attach an open grant for all sandboxes
   munikey detach --target SSH_DESTINATION
-  munikey login linear --profile NAME                         sign in to Linear once, with PKCE
+  munikey login linear --profile NAME                         sign in with a Linear OAuth app of your own
   munikey check [--profile NAME] [--mint]                     read each source of the profiles
   munikey store REFERENCE < FILE                              store a value from stdin, such as a private key
   munikey audit [-n 20]
   munikey serve                                               run the broker in the foreground
   munikey version
 
-The profiles are in ` + "~/.config/munikey/munikey.toml" + ` ($MUNIKEY_CONFIG).
+The profiles are in ` + "~/.config/munikey/munikey.toml" + ` ($MUNIKEY_CONFIG). With no file, the profile "dev"
+gives each connected account.
 `
 
 func main() {
@@ -67,6 +72,12 @@ func main() {
 		err = attach(ctx, os.Args[2:])
 	case "detach":
 		err = detach(ctx, os.Args[2:])
+	case "connect":
+		err = connect(ctx, os.Args[2:])
+	case "connections":
+		err = connections(ctx)
+	case "disconnect":
+		err = disconnect(ctx, os.Args[2:])
 	case "login":
 		err = login(ctx, os.Args[2:])
 	case "check":
@@ -219,7 +230,14 @@ func grantCommand(ctx context.Context, args []string) error {
 			return err
 		}
 		if *profile == "" {
-			return errors.New("name a profile with --profile")
+			var profiles []broker.ProfileView
+			if err := call(ctx, http.MethodGet, "/v1/profiles", nil, &profiles); err != nil {
+				return err
+			}
+			if len(profiles) != 1 {
+				return errors.New("name a profile with --profile")
+			}
+			*profile = profiles[0].Name
 		}
 		req := broker.StartRequest{Profile: *profile, Target: *target, All: *all, For: *length}
 		var status broker.StatusView
@@ -373,6 +391,75 @@ func login(ctx context.Context, args []string) error {
 	}
 	fmt.Printf("Signed in to Linear as %s, with %s. Munikey keeps the sign-in at %s.\n", l.Actor, set.Scope, l.Token)
 	fmt.Println("Restart the Munikey service if it runs, so it reads the new sign-in.")
+	return nil
+}
+
+// connect runs a flow of the service, and waits until the person finishes it in the browser.
+func connect(ctx context.Context, args []string) error {
+	if len(args) == 0 || (args[0] != "github" && args[0] != "linear") {
+		return errors.New("connect needs a service: github or linear")
+	}
+	fs := flag.NewFlagSet("connect "+args[0], flag.ContinueOnError)
+	org := fs.String("org", "", "make the GitHub App in this organization, not in your own account")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	var flow broker.FlowView
+	if err := call(ctx, http.MethodPost, "/v1/connect", broker.ConnectRequest{Service: args[0], Owner: *org}, &flow); err != nil {
+		return err
+	}
+	if args[0] == "github" {
+		fmt.Println("In the browser, click Create GitHub App, then choose the repositories and click Install.")
+	} else {
+		fmt.Println("In the browser, approve Munikey in Linear.")
+	}
+	_ = openBrowser(flow.URL)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+	for flow.Status == "waiting" {
+		select {
+		case <-ctx.Done():
+			return errors.New("the browser did not finish in 15 minutes: run the command again")
+		case <-time.After(time.Second):
+		}
+		if err := call(ctx, http.MethodGet, "/v1/connect/"+flow.State, nil, &flow); err != nil {
+			return err
+		}
+	}
+	if flow.Status == "failed" {
+		return errors.New(flow.Error)
+	}
+	fmt.Printf("Connected: %s.\n", flow.Detail)
+	return nil
+}
+
+func connections(ctx context.Context) error {
+	var views []broker.ConnectionView
+	if err := call(ctx, http.MethodGet, "/v1/connections", nil, &views); err != nil {
+		return err
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	for _, v := range views {
+		state := "not connected: munikey connect " + v.Service
+		if v.Connected {
+			state = v.Detail + ", since " + v.Since.Local().Format("Jan 2")
+		}
+		fmt.Fprintf(w, "%s\t%s\n", v.Title, state)
+	}
+	return w.Flush()
+}
+
+func disconnect(ctx context.Context, args []string) error {
+	if len(args) != 1 {
+		return errors.New("disconnect needs a service: github or linear")
+	}
+	if err := call(ctx, http.MethodDelete, "/v1/connections/"+args[0], nil, nil); err != nil {
+		return err
+	}
+	fmt.Printf("Disconnected %s, and deleted its secret on this Mac.\n", args[0])
+	if args[0] == "github" {
+		fmt.Println("The GitHub App stays at GitHub. Delete it in the settings of the app, if you want.")
+	}
 	return nil
 }
 

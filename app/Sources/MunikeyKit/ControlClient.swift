@@ -33,6 +33,16 @@ public struct ControlClient: Sendable {
     public func grants() async throws -> [Grant] { try await get("/v1/grants") }
     public func profiles() async throws -> [Profile] { try await get("/v1/profiles") }
     public func audit(limit: Int = 500) async throws -> [AuditEvent] { try await get("/v1/audit?n=\(limit)") }
+    public func connections() async throws -> [ConnectionInfo] { try await get("/v1/connections") }
+    public func flow(state: String) async throws -> ConnectFlow { try await get("/v1/connect/\(state)") }
+
+    public func connect(_ request: ConnectRequest) async throws -> ConnectFlow {
+        try await call("POST", "/v1/connect", body: try JSON.encoder.encode(request))
+    }
+
+    public func disconnect(service: String) async throws {
+        let _: Empty = try await call("DELETE", "/v1/connections/\(service)")
+    }
 
     public func startGrant(_ request: StartRequest) async throws -> Grant {
         try await call("POST", "/v1/grants", body: try JSON.encoder.encode(request))
@@ -71,6 +81,7 @@ public struct ControlClient: Sendable {
         case "approval": return wire.approval.map(BrokerEvent.approval) ?? .unknown(data)
         case "approval_closed": return .approvalClosed(wire.id ?? "")
         case "grants": return .grantsChanged
+        case "connections": return .connectionsChanged
         default: return .unknown(wire.type)
         }
     }

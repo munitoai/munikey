@@ -1,7 +1,9 @@
 package config
 
 import (
+	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -169,11 +171,51 @@ func TestTheExampleFileIsValid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := Parse(string(data))
+	if _, err := Parse(string(data)); err == nil || !strings.Contains(err.Error(), "munikey connect github") {
+		t.Fatalf("with no connection: %v", err)
+	}
+	conns := &Connections{
+		GitHub: &GitHubConnection{Owner: "acme", ClientID: "Iv1", PrivateKey: "keychain:munikey/github-app-x", InstallationID: 7,
+			Permissions: map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}},
+		Linear: &LinearConnection{ClientID: "dcr-1", Token: "keychain:munikey/linear-mcp", MCP: "https://mcp.linear.app/mcp",
+			Authorize: "https://mcp.linear.app/authorize", TokenURL: "https://mcp.linear.app/token", Resource: "https://mcp.linear.app/mcp",
+			Scopes: []string{"read", "write"}},
+	}
+	cfg, err := ParseWith(string(data), conns)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p, err := cfg.Profile("dev"); err != nil || len(p.EgressHosts()) != 4 {
-		t.Fatalf("the example profile: %v", err)
+	p, err := cfg.Profile("dev")
+	if err != nil || len(p.EgressHosts()) != 4 || p.GitHub.InstallationID != 7 || p.Linear.ClientID != "dcr-1" || p.Linear.Actor != "user" {
+		t.Fatalf("the example profile: %+v %v", p, err)
+	}
+	if strings.Join(p.GitHub.Repositories, ",") != "acme/app,acme/infra" || p.GitHub.Permissions["contents"] != "write" {
+		t.Fatalf("the profile lost its own narrowing: %+v", p.GitHub)
+	}
+}
+
+func TestWithNoFileTheConnectionsMakeTheProfileDev(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "munikey.toml")
+	if _, err := Load(file); !errors.Is(err, ErrNoProfiles) {
+		t.Fatalf("nothing connected: %v", err)
+	}
+	conns := &Connections{GitHub: &GitHubConnection{Owner: "acme", ClientID: "Iv1", PrivateKey: "keychain:munikey/k", InstallationID: 7,
+		Repositories: []string{"acme/app"}, Permissions: map[string]string{"contents": "read", "issues": "write", "metadata": "read"}}}
+	if err := conns.Save(ConnectionsPath(file)); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := cfg.Profile("dev")
+	// The default permissions stop at what the app has: it can only read the code.
+	if p.GitHub.Away != AwayLease || !p.Egress || len(p.GitHub.Repositories) != 0 || p.GitHub.Permissions["contents"] != "read" ||
+		p.GitHub.Permissions["issues"] != "write" || p.GitHub.Permissions["pull_requests"] != "" || p.Linear != nil {
+		t.Fatalf("the profile dev: %+v", p.GitHub)
+	}
+	if !strings.Contains(p.Summary(), "GitHub acme/app") {
+		t.Fatalf("summary %q", p.Summary())
 	}
 }

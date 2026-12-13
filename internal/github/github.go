@@ -45,7 +45,15 @@ func (m *Minter) Mint(ctx context.Context, clientID string, privateKey []byte, i
 	if err != nil {
 		return Token{}, err
 	}
-	payload, _ := json.Marshal(map[string]any{"repositories": repositories, "permissions": permissions})
+	// With no repositories or permissions, GitHub gives each one of the installation.
+	body := map[string]any{}
+	if len(repositories) > 0 {
+		body["repositories"] = repositories
+	}
+	if len(permissions) > 0 {
+		body["permissions"] = permissions
+	}
+	payload, _ := json.Marshal(body)
 	url := fmt.Sprintf("%s/app/installations/%d/access_tokens", m.API, installation)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
 	if err != nil {
@@ -138,4 +146,87 @@ func ParseKey(data []byte) (*rsa.PrivateKey, error) {
 func encode(v any) string {
 	data, _ := json.Marshal(v)
 	return base64.RawURLEncoding.EncodeToString(data)
+}
+
+// App is a GitHub App that the manifest flow made, with its private key.
+type App struct {
+	ID          int64             `json:"id"`
+	Slug        string            `json:"slug"`
+	ClientID    string            `json:"client_id"`
+	PEM         string            `json:"pem"`
+	Permissions map[string]string `json:"permissions"`
+	Owner       struct {
+		Login string `json:"login"`
+	} `json:"owner"`
+}
+
+// Convert trades the code of the manifest flow for the new app and its private key. GitHub takes the code for one
+// hour, and needs no other credential.
+func (m *Minter) Convert(ctx context.Context, code string) (App, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.API+"/app-manifests/"+code+"/conversions", nil)
+	if err != nil {
+		return App{}, err
+	}
+	var app App
+	if err := m.call(req, http.StatusCreated, &app); err != nil {
+		return App{}, fmt.Errorf("github: finish the new app: %w", err)
+	}
+	return app, nil
+}
+
+// Installation is where the person installed the app.
+type Installation struct {
+	ID      int64 `json:"id"`
+	Account struct {
+		Login string `json:"login"`
+	} `json:"account"`
+	// Selection is "all" or "selected".
+	Selection   string            `json:"repository_selection"`
+	Permissions map[string]string `json:"permissions"`
+}
+
+// Installation reads one installation of the app.
+func (m *Minter) Installation(ctx context.Context, clientID string, privateKey []byte, id int64) (Installation, error) {
+	jwt, err := m.appJWT(clientID, privateKey)
+	if err != nil {
+		return Installation{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/app/installations/%d", m.API, id), nil)
+	if err != nil {
+		return Installation{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+jwt)
+	var installation Installation
+	if err := m.call(req, http.StatusOK, &installation); err != nil {
+		return Installation{}, fmt.Errorf("github: read the installation: %w", err)
+	}
+	return installation, nil
+}
+
+// Repositories lists the full names of the repositories that an installation token reaches.
+func (m *Minter) Repositories(ctx context.Context, token string) ([]string, error) {
+	var names []string
+	for page := 1; page <= 10; page++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/installation/repositories?per_page=100&page=%d", m.API, page), nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		var answer struct {
+			Total        int `json:"total_count"`
+			Repositories []struct {
+				FullName string `json:"full_name"`
+			} `json:"repositories"`
+		}
+		if err := m.call(req, http.StatusOK, &answer); err != nil {
+			return nil, fmt.Errorf("github: list the repositories: %w", err)
+		}
+		for _, r := range answer.Repositories {
+			names = append(names, r.FullName)
+		}
+		if len(names) >= answer.Total || len(answer.Repositories) == 0 {
+			break
+		}
+	}
+	return names, nil
 }

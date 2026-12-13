@@ -38,7 +38,9 @@ type Daemon struct {
 	Services *Services
 	// ClientBinary returns the sandbox client for a Linux architecture, amd64 or arm64.
 	ClientBinary func(cfg *config.Config, arch string) (string, error)
-	Now          func() time.Time
+	// Connector runs munikey connect.
+	Connector *Connector
+	Now       func() time.Time
 
 	mu     sync.Mutex
 	grants map[string]*grant
@@ -56,6 +58,12 @@ func (d *Daemon) init() {
 	}
 	if d.ClientBinary == nil {
 		d.ClientBinary = FindClientBinary
+	}
+	if d.Connector == nil {
+		d.Connector = NewConnector(d.Home, d.ConfigPath)
+	}
+	if d.Connector.OnChange == nil {
+		d.Connector.OnChange = func() { d.Hub.Publish(HubEvent{Type: EventConnections}) }
 	}
 }
 
@@ -205,6 +213,41 @@ func (d *Daemon) controlHandler() http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, view)
+	})
+	mux.HandleFunc("POST /v1/connect", func(w http.ResponseWriter, r *http.Request) {
+		var req ConnectRequest
+		if !readJSON(w, r, &req) {
+			return
+		}
+		view, err := d.Connector.Start(r.Context(), req)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, view)
+	})
+	mux.HandleFunc("GET /v1/connect/{state}", func(w http.ResponseWriter, r *http.Request) {
+		view, ok := d.Connector.Flow(r.PathValue("state"))
+		if !ok {
+			writeError(w, http.StatusNotFound, errors.New("no such flow"))
+			return
+		}
+		writeJSON(w, http.StatusOK, view)
+	})
+	mux.HandleFunc("GET /v1/connections", func(w http.ResponseWriter, r *http.Request) {
+		views, err := d.Connector.Connections()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, views)
+	})
+	mux.HandleFunc("DELETE /v1/connections/{service}", func(w http.ResponseWriter, r *http.Request) {
+		if err := d.Connector.Disconnect(r.Context(), r.PathValue("service")); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /v1/detach", func(w http.ResponseWriter, r *http.Request) {
 		var req AttachRequest
@@ -373,7 +416,7 @@ type StatusView struct {
 
 func (d *Daemon) Status() StatusView {
 	view := StatusView{Version: d.Version, Home: d.Home, ConfigPath: d.ConfigPath, App: d.Hub != nil && d.Hub.Listening()}
-	if _, err := config.Load(d.ConfigPath); err != nil {
+	if _, err := config.Load(d.ConfigPath); err != nil && !errors.Is(err, config.ErrNoProfiles) {
 		view.ConfigError = err.Error()
 	}
 	return view
@@ -391,6 +434,9 @@ type ProfileView struct {
 // Profiles reads the file again, so the app shows each edit.
 func (d *Daemon) Profiles() ([]ProfileView, error) {
 	cfg, err := config.Load(d.ConfigPath)
+	if errors.Is(err, config.ErrNoProfiles) {
+		return []ProfileView{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}

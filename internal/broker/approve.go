@@ -76,6 +76,7 @@ const (
 	EventApproval       = "approval"
 	EventApprovalClosed = "approval_closed"
 	EventGrants         = "grants"
+	EventConnections    = "connections"
 )
 
 func (h *Hub) init() {

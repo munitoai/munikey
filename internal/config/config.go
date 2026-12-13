@@ -2,6 +2,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -29,6 +30,8 @@ type Config struct {
 	Infisical *Infisical          `toml:"infisical"`
 	Client    Client              `toml:"client"`
 	Profiles  map[string]*Profile `toml:"profiles"`
+	// Connections fill each empty github and linear section. With connections and no file, a profile "dev" uses them.
+	Connections *Connections `toml:"-"`
 }
 
 // Infisical is the project that `infisical:` references read from.
@@ -137,19 +140,29 @@ type GitHub struct {
 	Token          string            `toml:"token"`
 	Away           string            `toml:"away"`
 	API            string            `toml:"api"`
+	// Owner and Installed describe an installation whose each repository the profile gives: its account, and the
+	// repositories that it had at the connection.
+	Owner          string   `toml:"-"`
+	Installed      []string `toml:"-"`
+	fromConnection bool
 }
 
 // Linear reaches Linear's MCP server with an OAuth token that the broker keeps, refreshes and never sends in
 // tunnel mode.
 type Linear struct {
-	ClientID   string   `toml:"client_id"`
-	Token      string   `toml:"token"`
-	Actor      string   `toml:"actor"`
-	Scopes     []string `toml:"scopes"`
-	Callback   string   `toml:"callback"`
-	MCP        string   `toml:"mcp"`
-	API        string   `toml:"api"`
-	Authorize  string   `toml:"authorize"`
+	ClientID  string   `toml:"client_id"`
+	Token     string   `toml:"token"`
+	Actor     string   `toml:"actor"`
+	Scopes    []string `toml:"scopes"`
+	Callback  string   `toml:"callback"`
+	MCP       string   `toml:"mcp"`
+	API       string   `toml:"api"`
+	Authorize string   `toml:"authorize"`
+	// TokenURL, RevokeURL and Resource name a standard OAuth server, such as the one of Linear's MCP server. Without
+	// them, Munikey uses the OAuth app endpoints of Linear's API.
+	TokenURL   string   `toml:"token_url"`
+	RevokeURL  string   `toml:"revoke_url"`
+	Resource   string   `toml:"resource"`
 	AllowTools []string `toml:"allow_tools"`
 	DenyTools  []string `toml:"deny_tools"`
 	AskTools   []string `toml:"ask_tools"`
@@ -179,12 +192,26 @@ func DefaultPath() string {
 	return filepath.Join(home, ".config", "munikey", "munikey.toml")
 }
 
-// Load reads and checks the file.
+// ErrNoProfiles says that the person connected no account and wrote no file yet.
+var ErrNoProfiles = errors.New("no profiles yet: run munikey connect github, or munikey connect linear")
+
+// Load reads and checks the file, with the connections beside it. A person who connected accounts needs no file.
 func Load(file string) (*Config, error) {
+	conns, err := LoadConnections(ConnectionsPath(file))
+	if err != nil {
+		return nil, fmt.Errorf("read the connections: %w", err)
+	}
 	var cfg Config
 	if _, err := toml.DecodeFile(file, &cfg); err != nil {
-		return nil, fmt.Errorf("read %s: %w", file, err)
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("read %s: %w", file, err)
+		}
+		if conns.Empty() {
+			return nil, ErrNoProfiles
+		}
+		cfg = defaultConfig(conns)
 	}
+	cfg.Connections = conns
 	if err := cfg.check(); err != nil {
 		return nil, fmt.Errorf("%s: %w", file, err)
 	}
@@ -193,10 +220,16 @@ func Load(file string) (*Config, error) {
 
 // Parse reads the file from text, for tests.
 func Parse(text string) (*Config, error) {
+	return ParseWith(text, nil)
+}
+
+// ParseWith reads the file from text with connections, for tests.
+func ParseWith(text string, conns *Connections) (*Config, error) {
 	var cfg Config
 	if _, err := toml.Decode(text, &cfg); err != nil {
 		return nil, err
 	}
+	cfg.Connections = conns
 	if err := cfg.check(); err != nil {
 		return nil, err
 	}
@@ -241,6 +274,7 @@ func (c *Config) check() error {
 	}
 	for name, p := range c.Profiles {
 		p.Name = name
+		p.connect(c.Connections)
 		if err := p.check(); err != nil {
 			return fmt.Errorf("profile %s: %w", name, err)
 		}
@@ -273,14 +307,16 @@ func (p *Profile) check() error {
 				return fmt.Errorf("github: a static token is never a lease, because a copy outlives the grant")
 			}
 		case g.AppClientID == "" || g.PrivateKey == "" || g.InstallationID == 0:
-			return fmt.Errorf("github: an app needs app_client_id, private_key and installation_id")
-		case len(g.Repositories) == 0 || len(g.Permissions) == 0:
-			return fmt.Errorf("github: name the repositories and the permissions that the profile gives")
+			return fmt.Errorf("github: run munikey connect github, or give app_client_id, private_key and installation_id")
+		case len(g.Permissions) == 0:
+			return fmt.Errorf("github: name the permissions that the profile gives")
+		case len(g.Repositories) == 0 && !g.fromConnection:
+			return fmt.Errorf("github: name the repositories that the profile gives")
 		}
 	}
 	if l := p.Linear; l != nil {
 		if l.ClientID == "" || l.Token == "" {
-			return fmt.Errorf("linear needs client_id and token")
+			return fmt.Errorf("linear: run munikey connect linear, or give client_id and token")
 		}
 		if l.Actor == "" {
 			l.Actor = "app"
@@ -400,6 +436,20 @@ func (g *GitHub) RepositoryNames() []string {
 	return names
 }
 
+// RepositoryText names the repositories of the profile, or says that it gives each repository of the installation.
+func (g *GitHub) RepositoryText() string {
+	if len(g.Repositories) > 0 {
+		return strings.Join(g.Repositories, ", ")
+	}
+	if len(g.Installed) > 0 {
+		return strings.Join(g.Installed, ", ")
+	}
+	if g.Owner != "" {
+		return "each repository of " + g.Owner
+	}
+	return "each repository of the installation"
+}
+
 // ServiceView describes what a profile gives for one service, for the approval panel and the app.
 type ServiceView struct {
 	Kind   string   `json:"kind"`
@@ -419,7 +469,7 @@ func (p *Profile) Services() []ServiceView {
 		if g.Token != "" {
 			view.Detail, view.Rights, view.Weak = "A static token", []string{"all the rights of the token"}, true
 		} else {
-			view.Detail = strings.Join(g.Repositories, ", ")
+			view.Detail = g.RepositoryText()
 			for name, level := range g.Permissions {
 				view.Rights = append(view.Rights, strings.ReplaceAll(name, "_", " ")+": "+level)
 			}
@@ -476,7 +526,7 @@ func (p *Profile) Summary() string {
 				perms = append(perms, k+" "+v)
 			}
 			sort.Strings(perms)
-			parts = append(parts, fmt.Sprintf("GitHub %s (%s)", strings.Join(g.Repositories, ", "), strings.Join(perms, ", ")))
+			parts = append(parts, fmt.Sprintf("GitHub %s (%s)", g.RepositoryText(), strings.Join(perms, ", ")))
 		}
 	}
 	if l := p.Linear; l != nil {
