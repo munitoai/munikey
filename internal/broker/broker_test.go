@@ -243,6 +243,23 @@ FOO = "env:BROKER_TEST_FOO"
 max_grant = "2h"
 [profiles.ops.secrets]
 FOO = "env:BROKER_TEST_FOO"
+
+[profiles.web]
+max_grant = "2h"
+egress = true
+[profiles.web.github]
+app_client_id = "Iv23li"
+private_key = "file:%[1]s"
+installation_id = 7
+repositories = ["acme/app"]
+permissions = { contents = "read" }
+api = %[2]q
+[profiles.web.secrets]
+FOO = "env:BROKER_TEST_FOO"
+[[profiles.web.http]]
+host = "api.example.test"
+header = "X-Api-Key"
+value = "{secret:FOO}"
 `, keyFile, ghServer.URL, tokens, linServer.URL, fakeClient)), 0o600)
 	home := filepath.Join(dir, "home")
 	_ = os.MkdirAll(filepath.Join(home, "s"), 0o700)
@@ -299,7 +316,7 @@ func TestAGrantGivesItsProfileAndOnlyItsProfileThroughTheTunnel(t *testing.T) {
 	}
 	var out, errOut bytes.Buffer
 	in := strings.NewReader("protocol=https\nhost=github.com\npath=acme/app.git\n\n")
-	_ = client.GitHelper(ctx, c.Dir, "get", in, &out, &errOut)
+	_ = client.GitHelper(ctx, func() (client.Credentials, error) { return c, nil }, "get", in, &out, &errOut)
 	if !strings.Contains(out.String(), "username=x-access-token\npassword=ghs_2\n") {
 		t.Fatalf("git helper: %q %q", out.String(), errOut.String())
 	}
@@ -317,20 +334,12 @@ func TestAGrantGivesItsProfileAndOnlyItsProfileThroughTheTunnel(t *testing.T) {
 	if !strings.HasSuffix(strings.TrimSpace(string(config)), "munikey-client git") {
 		t.Fatalf("git helper config %q", config)
 	}
-
-	// The machine sleeps: the leases keep working until they end, and a static secret stops.
-	r.remote.sleep("sbx-1")
-	for range 100 {
-		if !c.Reachable(ctx) {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
+	// The profile has no egress, so the shells of the sandbox stay as they are.
+	if c.Grant.Services.Egress != nil {
+		t.Fatalf("egress %+v", c.Grant.Services.Egress)
 	}
-	if token, err := c.Token(ctx, "github", ""); err != nil || token.Token != "ghs_2" {
-		t.Fatalf("a lease while away: %+v %v", token, err)
-	}
-	if _, err := c.Secret(ctx, "FOO"); !errors.Is(err, client.ErrAway) {
-		t.Fatalf("a secret while away: %v", err)
+	if _, err := os.Stat(filepath.Join(r.remote.home("sbx-1"), ".bashrc")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a hook without egress: %v", err)
 	}
 
 	// The person revokes: the broker ends each lease, and the grant leaves the sandbox.
@@ -370,12 +379,7 @@ func TestTheMCPEndpointHidesDeniedToolsThroughTheBrokerAndThroughALease(t *testi
 		t.Fatal(err)
 	}
 	c := r.client(t, "sbx-m")
-	listener, _ := net.Listen("tcp", "127.0.0.1:0")
-	address := listener.Addr().String()
-	_ = listener.Close()
-	serveCtx, stop := context.WithCancel(ctx)
-	defer stop()
-	go func() { _ = client.ServeMCP(serveCtx, c.Dir, address) }()
+	address := serveDaemon(t, c.Dir, client.ServeOptions{}).MCP
 	list := func() string {
 		for range 50 {
 			resp, err := http.Post("http://"+address+"/linear", "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
@@ -478,5 +482,138 @@ func TestAGrantEndsAtItsEnd(t *testing.T) {
 	}
 	if _, err := c.Secret(ctx, "FOO"); err == nil {
 		t.Fatal("the sandbox still gets the secret")
+	}
+}
+
+func freeAddress(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	return listener.Addr().String()
+}
+
+// serveDaemon runs the daemon of a sandbox until the test ends, and waits until its socket answers.
+func serveDaemon(t *testing.T, dir string, opts client.ServeOptions) client.ServeOptions {
+	t.Helper()
+	opts.MCP, opts.Proxy = freeAddress(t), freeAddress(t)
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- client.Serve(ctx, dir, opts) }()
+	t.Cleanup(func() {
+		stop()
+		<-done
+	})
+	for range 100 {
+		if _, err := client.Connect(dir); err == nil {
+			return opts
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("the daemon stopped: %v", err)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	t.Fatal("the daemon never answered")
+	return opts
+}
+
+func TestTheDaemonKeepsLeasesInMemoryAndStopsTheRestWhileTheMachineSleeps(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	view, err := r.d.Start(ctx, StartRequest{Profile: "dev", Target: "sbx-d"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := r.client(t, "sbx-d")
+	now := time.Now()
+	d := client.NewDaemon(c.Dir)
+	d.Now = func() time.Time { return now }
+
+	lease, err := d.Token(ctx, "github", "")
+	if err != nil || !lease.Lease {
+		t.Fatalf("a lease: %+v %v", lease, err)
+	}
+	if again, _ := d.Token(ctx, "github", ""); again.Token != lease.Token || r.github.minted.Load() != 1 {
+		t.Fatalf("the daemon minted again: %+v, %d", again, r.github.minted.Load())
+	}
+	if value, err := d.Secret(ctx, "FOO"); err != nil || value != "the-foo-value" {
+		t.Fatalf("a secret: %q %v", value, err)
+	}
+	if _, err := d.Token(ctx, "github", "acme/secret-plans"); err == nil || !strings.Contains(err.Error(), "no access") {
+		t.Fatalf("another repository: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(c.Dir, "lease.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a lease on disk: %v", err)
+	}
+
+	// The machine sleeps. Once the broker misses its 30 seconds, the lease still works, and the secret stops.
+	r.remote.sleep("sbx-d")
+	for c.Reachable(ctx) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	now = now.Add(31 * time.Second)
+	if token, err := d.Token(ctx, "github", "acme/app"); err != nil || token.Token != lease.Token {
+		t.Fatalf("a lease while away: %+v %v", token, err)
+	}
+	if _, err := d.Secret(ctx, "FOO"); !errors.Is(err, client.ErrAway) {
+		t.Fatalf("a secret while away: %v", err)
+	}
+	// A lease ends at its own end, even while the grant lives.
+	now = lease.ExpiresAt
+	if _, err := d.Token(ctx, "github", ""); !errors.Is(err, client.ErrAway) {
+		t.Fatalf("an ended lease: %v", err)
+	}
+
+	// The person revokes: the grant file leaves the sandbox, and the daemon drops each credential.
+	if err := r.d.Revoke(view.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Token(ctx, "github", ""); !errors.Is(err, client.ErrNoGrant) {
+		t.Fatalf("after the revocation: %v", err)
+	}
+}
+
+func TestTheLocalSocketGivesWhatTheDaemonGives(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := r.d.Start(ctx, StartRequest{Profile: "dev", Target: "sbx-l"}); err != nil {
+		t.Fatal(err)
+	}
+	c := r.client(t, "sbx-l")
+	serveDaemon(t, c.Dir, client.ServeOptions{})
+	local, err := client.Connect(c.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token, err := local.Token(ctx, "github", "acme/app"); err != nil || !strings.HasPrefix(token.Token, "ghs_") {
+		t.Fatalf("token %+v %v", token, err)
+	}
+	if _, err := local.Token(ctx, "github", "acme/secret-plans"); !errors.As(err, new(client.Refused)) {
+		t.Fatalf("a refusal: %v", err)
+	}
+	if value, err := local.Secret(ctx, "FOO"); err != nil || value != "the-foo-value" {
+		t.Fatalf("secret %q %v", value, err)
+	}
+	// The daemon gets a lease of each service whose profile chose one, as soon as it starts.
+	var st client.Status
+	for range 100 {
+		if st, err = local.Status(ctx); err == nil && len(st.Leases) == 2 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil || !st.Reachable || len(st.Leases) != 2 {
+		t.Fatalf("status %+v %v", st, err)
+	}
+	info, _ := os.Stat(filepath.Join(c.Dir, wire.LocalName))
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("the socket has mode %v", info.Mode())
+	}
+	// A second daemon of the same version leaves the first in its place.
+	if err := client.Serve(ctx, c.Dir, client.ServeOptions{MCP: freeAddress(t), Proxy: freeAddress(t)}); !errors.Is(err, client.ErrRunning) {
+		t.Fatalf("a second daemon: %v", err)
 	}
 }

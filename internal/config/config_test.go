@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -71,6 +72,31 @@ away = "always"`,
 "MY-KEY" = "env:K"`,
 		"a profile that gives nothing": `[profiles.x]
 max_grant = "1h"`,
+		"http rules with no egress": `[profiles.x.secrets]
+K = "env:K"
+[[profiles.x.http]]
+host = "api.openai.com"
+header = "Authorization"
+value = "Bearer {secret:K}"`,
+		"egress with no rules": `[profiles.x]
+egress = true
+[profiles.x.secrets]
+K = "env:K"`,
+		"a rule for a host with a port": egressRule(`host = "api.openai.com:443"
+header = "Authorization"
+value = "Bearer {secret:K}"`),
+		"a rule that names no credential": egressRule(`host = "api.openai.com"
+header = "Authorization"
+value = "Bearer sk-in-the-file"`),
+		"a rule with a secret outside the profile": egressRule(`host = "api.openai.com"
+header = "Authorization"
+value = "Bearer {secret:OTHER}"`),
+		"a rule with GitHub and no github section": egressRule(`host = "ghe.example.com"
+header = "Authorization"
+value = "Bearer {github}"`),
+		"a rule with a bad header": egressRule(`host = "api.openai.com"
+header = "Authorization: x"
+value = "Bearer {secret:K}"`),
 		"infisical that reads itself": `[infisical]
 project = "p"
 client_id = "infisical:/id"
@@ -92,5 +118,62 @@ func TestAMissingProfileNamesTheOthers(t *testing.T) {
 	}
 	if _, err := cfg.Profile("prod"); err == nil || !strings.Contains(err.Error(), "dev") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func egressRule(rule string) string {
+	return "[profiles.x]\negress = true\n[profiles.x.secrets]\nK = \"env:K\"\n[[profiles.x.http]]\n" + rule
+}
+
+func TestEgressAddsTheGitHubRulesAndAPlaceholderForEachVariable(t *testing.T) {
+	cfg, err := Parse(full + `
+[[profiles.dev.http]]
+host = "api.openai.com"
+header = "Authorization"
+value = "Bearer {secret:OPENAI_API_KEY}"
+`)
+	if err == nil {
+		t.Fatal("the file accepted http rules with no egress")
+	}
+	cfg, err = Parse(strings.Replace(full, `max_grant = "24h"`, "max_grant = \"24h\"\negress = true", 1) + `
+[[profiles.dev.http]]
+host = "api.openai.com"
+header = "Authorization"
+value = "Bearer {secret:OPENAI_API_KEY}"
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := cfg.Profile("dev")
+	if got := strings.Join(p.EgressHosts(), ","); got != "api.github.com,uploads.github.com,github.com,api.openai.com" {
+		t.Fatalf("hosts %s", got)
+	}
+	vars := p.Placeholders()
+	for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN", "OPENAI_API_KEY"} {
+		if vars[name] != Placeholder {
+			t.Fatalf("placeholders %v", vars)
+		}
+	}
+	if !strings.Contains(p.Summary(), "egress to api.github.com") {
+		t.Fatalf("summary %q", p.Summary())
+	}
+	for _, rule := range p.Rules() {
+		if rule.Host == "github.com" && !rule.Git {
+			t.Fatal("the rule of github.com reaches each page")
+		}
+	}
+}
+
+func TestTheExampleFileIsValid(t *testing.T) {
+	data, err := os.ReadFile("../../examples/munikey.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Parse(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := cfg.Profile("dev"); err != nil || len(p.EgressHosts()) != 4 {
+		t.Fatalf("the example profile: %v", err)
 	}
 }

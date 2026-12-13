@@ -51,6 +51,77 @@ type Profile struct {
 	GitHub   *GitHub           `toml:"github"`
 	Linear   *Linear           `toml:"linear"`
 	Secrets  map[string]string `toml:"secrets"`
+	// Egress turns on the proxy in the sandbox, which adds credentials to requests to the hosts of the profile.
+	Egress bool       `toml:"egress"`
+	HTTP   []HTTPRule `toml:"http"`
+}
+
+// HTTPRule adds one header to each request to one host. The value names its credential: {github}, {github-basic}
+// (the Basic form that git uses) or {secret:NAME}.
+type HTTPRule struct {
+	Host   string `toml:"host"`
+	Header string `toml:"header"`
+	Value  string `toml:"value"`
+	// Git limits the built-in rule of github.com to the paths of git. A file cannot set it.
+	Git bool `toml:"-"`
+}
+
+// Placeholder is the value of a variable whose real value the proxy adds to each request instead.
+const Placeholder = "munikey-placeholder"
+
+// GitHubRules are the rules that egress adds for GitHub: its API and git over HTTPS.
+func GitHubRules() []HTTPRule {
+	return []HTTPRule{
+		{Host: "api.github.com", Header: "Authorization", Value: "Bearer {github}"},
+		{Host: "uploads.github.com", Header: "Authorization", Value: "Bearer {github}"},
+		{Host: "github.com", Header: "Authorization", Value: "Basic {github-basic}", Git: true},
+	}
+}
+
+// Rules are the rules of the proxy for this profile: the built-in ones, then the profile's own.
+func (p *Profile) Rules() []HTTPRule {
+	if !p.Egress {
+		return nil
+	}
+	var rules []HTTPRule
+	if p.GitHub != nil {
+		rules = append(rules, GitHubRules()...)
+	}
+	return append(rules, p.HTTP...)
+}
+
+// Placeholders are the variables that the sandbox gets so that tools send a request at all: the proxy puts the real
+// value into the request.
+func (p *Profile) Placeholders() map[string]string {
+	if !p.Egress {
+		return nil
+	}
+	vars := map[string]string{}
+	if p.GitHub != nil {
+		vars["GH_TOKEN"], vars["GITHUB_TOKEN"] = Placeholder, Placeholder
+	}
+	for _, rule := range p.HTTP {
+		for _, name := range secretNames(rule.Value) {
+			vars[name] = Placeholder
+		}
+	}
+	return vars
+}
+
+func secretNames(value string) []string {
+	var names []string
+	for rest := value; ; {
+		start := strings.Index(rest, "{secret:")
+		if start < 0 {
+			return names
+		}
+		end := strings.Index(rest[start:], "}")
+		if end < 0 {
+			return names
+		}
+		names = append(names, rest[start+len("{secret:"):start+end])
+		rest = rest[start+end+1:]
+	}
 }
 
 // GitHub gives tokens of a GitHub App installation, cut to the repositories and permissions of the profile.
@@ -247,7 +318,56 @@ func (p *Profile) check() error {
 			return fmt.Errorf("secret %q is not an environment variable name", name)
 		}
 	}
+	if len(p.HTTP) > 0 && !p.Egress {
+		return fmt.Errorf("http rules need egress = true")
+	}
+	if p.Egress && len(p.Rules()) == 0 {
+		return fmt.Errorf("egress needs a github section or an http rule")
+	}
+	for _, rule := range p.HTTP {
+		if err := p.checkRule(rule); err != nil {
+			return fmt.Errorf("http rule for %q: %w", rule.Host, err)
+		}
+	}
 	return nil
+}
+
+func (p *Profile) checkRule(rule HTTPRule) error {
+	if !hostName(rule.Host) {
+		return fmt.Errorf("the host must be a plain host name, such as api.openai.com")
+	}
+	if rule.Header == "" || strings.ContainsAny(rule.Header, " :\r\n") {
+		return fmt.Errorf("bad header name %q", rule.Header)
+	}
+	if strings.ContainsAny(rule.Value, "\r\n") {
+		return fmt.Errorf("the value has a line break")
+	}
+	names := secretNames(rule.Value)
+	github := strings.Contains(rule.Value, "{github}") || strings.Contains(rule.Value, "{github-basic}")
+	if len(names) == 0 && !github {
+		return fmt.Errorf("the value names no credential: use {github}, {github-basic} or {secret:NAME}")
+	}
+	if github && p.GitHub == nil {
+		return fmt.Errorf("the value uses GitHub, and the profile has no github section")
+	}
+	for _, name := range names {
+		if _, ok := p.Secrets[name]; !ok {
+			return fmt.Errorf("the profile has no secret %s", name)
+		}
+	}
+	return nil
+}
+
+func hostName(host string) bool {
+	if host == "" || host != strings.ToLower(host) || strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") {
+		return false
+	}
+	for _, r := range host {
+		if !(r == '.' || r == '-' || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')) {
+			return false
+		}
+	}
+	return strings.Contains(host, ".")
 }
 
 func checkAway(away string) error {
@@ -324,7 +444,22 @@ func (p *Profile) Services() []ServiceView {
 		views = append(views, ServiceView{Kind: "secrets", Title: "Secrets", Detail: strings.Join(names, ", "),
 			Rights: []string{"one command at a time"}, Weak: true})
 	}
+	if hosts := p.EgressHosts(); len(hosts) > 0 {
+		views = append(views, ServiceView{Kind: "egress", Title: "Egress", Detail: strings.Join(hosts, ", "),
+			Rights: []string{"adds the credential to each request to these hosts"}})
+	}
 	return views
+}
+
+// EgressHosts are the hosts whose requests get a credential from the proxy, each one time.
+func (p *Profile) EgressHosts() []string {
+	var hosts []string
+	for _, rule := range p.Rules() {
+		if !slices.Contains(hosts, rule.Host) {
+			hosts = append(hosts, rule.Host)
+		}
+	}
+	return hosts
 }
 
 // Summary says in one line what the profile gives, for the approval prompt.
@@ -352,6 +487,9 @@ func (p *Profile) Summary() string {
 		}
 		sort.Strings(names)
 		parts = append(parts, "secrets "+strings.Join(names, ", "))
+	}
+	if hosts := p.EgressHosts(); len(hosts) > 0 {
+		parts = append(parts, "egress to "+strings.Join(hosts, ", "))
 	}
 	return strings.Join(parts, "; ")
 }

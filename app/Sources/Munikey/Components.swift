@@ -44,6 +44,7 @@ struct ServiceRow: View {
         case "github": "arrow.triangle.branch"
         case "linear": "checklist"
         case "secrets": "key"
+        case "egress": "network"
         default: "circle"
         }
     }

@@ -1,5 +1,5 @@
-// Command munikey-client runs in the sandbox. Git, the GitHub CLI, MCP clients and scripts ask it for the
-// credentials of the grant, and it asks the broker on the person's machine.
+// Command munikey-client runs in the sandbox. Its daemon asks the broker on the person's machine for the credentials
+// of the grant. Git, MCP clients and scripts ask the daemon, and its proxy adds the credentials to HTTPS requests.
 package main
 
 import (
@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -20,10 +21,12 @@ import (
 const usage = `munikey-client gives the credentials of the current grant to the tools of this sandbox.
 
 Usage:
+  munikey-client serve [--mcp 127.0.0.1:8719] [--proxy 127.0.0.1:8720]
+                                            the daemon: leases, MCP and the egress proxy
+  munikey-client env                        the shell variables of the egress proxy, for eval
   munikey-client git get|store|erase        a credential helper of git, for github.com
   munikey-client token github|linear [--repo OWNER/NAME]
   munikey-client exec [--github-env GH_TOKEN] [--linear-env NAME] [--secret NAME|ENV=NAME]... -- COMMAND...
-  munikey-client mcp serve [--listen 127.0.0.1:8719]
   munikey-client status
   munikey-client version
 `
@@ -43,13 +46,15 @@ func main() {
 		if len(os.Args) > 2 {
 			action = os.Args[2]
 		}
-		err = client.GitHelper(ctx, dir, action, os.Stdin, os.Stdout, os.Stderr)
+		err = client.GitHelper(ctx, func() (client.Credentials, error) { return credentials(dir) }, action, os.Stdin, os.Stdout, os.Stderr)
 	case "token":
 		err = token(ctx, dir, os.Args[2:])
 	case "exec":
 		err = execCommand(ctx, dir, os.Args[2:])
-	case "mcp":
-		err = mcp(ctx, dir, os.Args[2:])
+	case "serve":
+		err = serve(ctx, dir, os.Args[2:])
+	case "env":
+		err = client.Env(dir, os.Stdout, func() error { _, err := client.Start(dir); return err })
 	case "status":
 		err = status(ctx, dir)
 	case "version", "--version":
@@ -75,7 +80,7 @@ func token(ctx context.Context, dir string, args []string) error {
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
-	c, err := client.Open(dir)
+	c, err := credentials(dir)
 	if err != nil {
 		return err
 	}
@@ -112,20 +117,42 @@ func execCommand(ctx context.Context, dir string, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	return client.Exec(ctx, dir, opts, fs.Args())
-}
-
-func mcp(ctx context.Context, dir string, args []string) error {
-	if len(args) == 0 || args[0] != "serve" {
-		return errors.New("mcp needs serve")
-	}
-	fs := flag.NewFlagSet("mcp serve", flag.ContinueOnError)
-	listen := fs.String("listen", wire.MCPAddress, "the address of the MCP endpoint")
-	if err := fs.Parse(args[1:]); err != nil {
+	c, err := credentials(dir)
+	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "munikey-client serves MCP at http://%s/linear\n", *listen)
-	return client.ServeMCP(ctx, dir, *listen)
+	return client.Exec(ctx, c, opts, fs.Args())
+}
+
+// credentials is the daemon of the sandbox. It starts the daemon when a grant needs it, and asks the broker itself
+// when the daemon cannot start.
+func credentials(dir string) (client.Credentials, error) {
+	if local, err := client.Connect(dir); err == nil {
+		return local, nil
+	}
+	c, err := client.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	if local, err := client.Start(dir); err == nil {
+		return local, nil
+	}
+	return c, nil
+}
+
+func serve(ctx context.Context, dir string, args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	opts := client.ServeOptions{}
+	fs.StringVar(&opts.MCP, "mcp", wire.MCPAddress, "the address of the MCP endpoint")
+	fs.StringVar(&opts.Proxy, "proxy", wire.ProxyAddress, "the address of the egress proxy")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	err := client.Serve(ctx, dir, opts)
+	if errors.Is(err, client.ErrRunning) {
+		return nil
+	}
+	return err
 }
 
 func status(ctx context.Context, dir string) error {
@@ -135,7 +162,18 @@ func status(ctx context.Context, dir string) error {
 	}
 	g := c.Grant
 	fmt.Printf("grant %s (%s), until %s\n", g.Grant, g.Profile, g.Expires.Local().Format(time.RFC1123))
-	if c.Reachable(ctx) {
+	var daemon client.Status
+	if local, err := client.Connect(dir); err == nil {
+		daemon, _ = local.Status(ctx)
+	}
+	switch {
+	case daemon.Version == "":
+		fmt.Println("daemon: not running; munikey-client serve starts it")
+		daemon.Reachable = c.Reachable(ctx)
+	case daemon.Version != client.Version:
+		fmt.Printf("daemon: version %s, and this client is %s\n", daemon.Version, client.Version)
+	}
+	if daemon.Reachable {
 		fmt.Println("munikey: reachable")
 	} else {
 		fmt.Println("munikey: away")
@@ -151,12 +189,23 @@ func status(ctx context.Context, dir string) error {
 		fmt.Printf("linear: %s, MCP at http://%s/linear\n", l.Away, wire.MCPAddress)
 	}
 	if len(g.Services.Secrets) > 0 {
-		fmt.Printf("secrets: %s (through exec only)\n", strings.Join(g.Services.Secrets, ", "))
-	}
-	for _, service := range []string{"github", "linear"} {
-		if lease, ok := c.Lease(service); ok {
-			fmt.Printf("lease: %s until %s\n", service, lease.ExpiresAt.Local().Format(time.Kitchen))
+		through := "through exec only"
+		if g.Services.Egress != nil {
+			through = "through exec, and the proxy for the hosts of its rules"
 		}
+		fmt.Printf("secrets: %s (%s)\n", strings.Join(g.Services.Secrets, ", "), through)
+	}
+	if e := g.Services.Egress; e != nil {
+		var hosts []string
+		for _, rule := range e.Rules {
+			if !slices.Contains(hosts, rule.Host) {
+				hosts = append(hosts, rule.Host)
+			}
+		}
+		fmt.Printf("egress: %s, through the proxy at %s\n", strings.Join(hosts, ", "), wire.ProxyAddress)
+	}
+	for _, lease := range daemon.Leases {
+		fmt.Printf("lease: %s until %s\n", lease.Service, lease.Expires.Local().Format(time.Kitchen))
 	}
 	return nil
 }

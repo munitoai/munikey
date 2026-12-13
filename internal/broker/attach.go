@@ -113,7 +113,8 @@ func (a *attachment) serve() error {
 	return nil
 }
 
-// The first step in the sandbox: write the grant file, remove a stale socket, and say what the sandbox has.
+// The first step in the sandbox: write the grant file, remove a stale socket, and say what the sandbox has. The client
+// 0.1 kept its leases in lease.json, so the step removes that file too.
 const prepareScript = `set -e
 umask 077
 D="$HOME/.munikey"
@@ -156,18 +157,36 @@ func (a *attachment) prepare(ctx context.Context) error {
 	if g.profile.GitHub != nil && facts["git"] != "" {
 		setup = append(setup, fmt.Sprintf("git config --global credential.https://github.com.helper %s", shellQuote("!"+client+" git")))
 	}
-	if g.profile.Linear != nil {
-		// A new session keeps the server alive after the SSH session that started it ends.
-		setup = append(setup, fmt.Sprintf(`L="$HOME/.munikey/mcp.log"; if command -v setsid >/dev/null 2>&1; `+
-			`then setsid %[1]s mcp serve </dev/null >"$L" 2>&1 & else nohup %[1]s mcp serve </dev/null >"$L" 2>&1 & fi`,
-			shellQuote(client)))
+	// The daemon keeps the leases, and serves MCP and the proxy. A new session keeps it alive after the SSH session
+	// that started it ends. A daemon of the same version keeps its place, and it reads the new grant file.
+	setup = append(setup, fmt.Sprintf(`L="$HOME/.munikey/serve.log"; if command -v setsid >/dev/null 2>&1; `+
+		`then setsid %[1]s serve </dev/null >>"$L" 2>&1 & else nohup %[1]s serve </dev/null >>"$L" 2>&1 & fi`,
+		shellQuote(client)))
+	if g.profile.Egress {
+		setup = append(setup, hookScript(client))
 	}
-	if len(setup) > 0 {
-		if _, err := a.d.Remote.Run(ctx, a.Target, "sh -s", strings.NewReader(strings.Join(setup, "\n")+"\n")); err != nil {
-			return fmt.Errorf("set up the sandbox client: %w", err)
-		}
+	if _, err := a.d.Remote.Run(ctx, a.Target, "sh -s", strings.NewReader(strings.Join(setup, "\n")+"\n")); err != nil {
+		return fmt.Errorf("set up the sandbox client: %w", err)
 	}
 	return nil
+}
+
+// hookScript makes each new shell of the sandbox user read munikey-client env. The line goes first in ~/.bashrc,
+// because a .bashrc often stops early in a shell that is not interactive, and an agent runs its commands in such a
+// shell. /etc/profile.d gets the line too when the user can write there. The hook stays after the grant ends: the
+// client then prints nothing.
+func hookScript(client string) string {
+	env := fmt.Sprintf("# Munikey: the egress proxy of the current grant. munikey-client env prints nothing without one.\n"+
+		"if [ -x %[1]s ]; then eval \"$(%[1]s env 2>/dev/null)\"; fi\n", shellQuote(client))
+	return fmt.Sprintf(`D="$HOME/.munikey"
+printf '%%s' '%[1]s' | base64 -d > "$D/%[2]s"
+LINE='[ -r "$HOME/.munikey/%[2]s" ] && . "$HOME/.munikey/%[2]s" # munikey'
+if [ -d /etc/profile.d ] && [ -w /etc/profile.d ]; then printf '%%s\n' "$LINE" > /etc/profile.d/munikey.sh; fi
+for F in "$HOME/.bashrc" "$HOME/.zshrc"; do
+  if [ "$F" = "$HOME/.zshrc" ] && [ ! -e "$F" ]; then continue; fi
+  if grep -q '# munikey$' "$F" 2>/dev/null; then continue; fi
+  { printf '%%s\n' "$LINE"; cat "$F" 2>/dev/null || true; } > "$D/rc.tmp" && cat "$D/rc.tmp" > "$F" && rm -f "$D/rc.tmp"
+done`, base64.StdEncoding.EncodeToString([]byte(env)), wire.EnvName)
 }
 
 // upload copies the sandbox client into a sandbox that has none.
@@ -255,6 +274,13 @@ func grantFile(g *grant, a *attachment) wire.GrantFile {
 	}
 	for name := range g.profile.Secrets {
 		file.Services.Secrets = append(file.Services.Secrets, name)
+	}
+	if g.profile.Egress {
+		egress := &wire.Egress{Env: g.profile.Placeholders()}
+		for _, rule := range g.profile.Rules() {
+			egress.Rules = append(egress.Rules, wire.Rule{Host: rule.Host, Header: rule.Header, Value: rule.Value, Git: rule.Git})
+		}
+		file.Services.Egress = egress
 	}
 	return file
 }

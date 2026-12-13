@@ -167,7 +167,8 @@ func TestTheAppGetsEachQuestionWithItsDetailsAndItsAnswerStartsTheGrant(t *testi
 
 	var profiles []ProfileView
 	do(t, c, http.MethodGet, "/v1/profiles", nil, &profiles)
-	if len(profiles) != 2 || profiles[0].Name != "dev" || profiles[0].MaxSeconds != 86400 || profiles[1].DefaultSeconds != 7200 {
+	if len(profiles) != 3 || profiles[0].Name != "dev" || profiles[0].MaxSeconds != 86400 || profiles[1].DefaultSeconds != 7200 ||
+		profiles[2].Services[len(profiles[2].Services)-1].Kind != "egress" {
 		t.Fatalf("profiles %+v", profiles)
 	}
 	var audit []Event

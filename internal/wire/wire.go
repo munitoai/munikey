@@ -17,13 +17,23 @@ const (
 	Dir        = ".munikey"
 	SocketName = "munikey.sock"
 	GrantName  = "grant.json"
-	LeaseName  = "lease.json"
 	ClientName = "munikey-client"
+	// LocalName is the socket of the client daemon, for the tools of the sandbox user.
+	LocalName = "local.sock"
+	// The files of the egress proxy: its CA, the CA bundle that the tools trust, and the password of the proxy.
+	CAName       = "ca.pem"
+	CAKeyName    = "ca-key.pem"
+	BundleName   = "ca-bundle.pem"
+	PasswordName = "proxy-password"
+	// EnvName is the script that each shell of the sandbox user reads. It runs munikey-client env.
+	EnvName = "env.sh"
 
 	// ClientHeader carries the version of the sandbox client on each request.
 	ClientHeader = "Munikey-Client"
 	// MCPAddress is where the client serves MCP to the agents of the sandbox.
 	MCPAddress = "127.0.0.1:8719"
+	// ProxyAddress is where the client serves the egress proxy.
+	ProxyAddress = "127.0.0.1:8720"
 )
 
 // GrantFile is what the broker writes into the sandbox when it attaches a grant.
@@ -42,6 +52,23 @@ type Services struct {
 	GitHub  *GitHub  `json:"github,omitempty"`
 	Linear  *Linear  `json:"linear,omitempty"`
 	Secrets []string `json:"secrets,omitempty"`
+	Egress  *Egress  `json:"egress,omitempty"`
+}
+
+// Egress is what the proxy in the sandbox adds to requests, and the variables that the shells get.
+type Egress struct {
+	Rules []Rule            `json:"rules"`
+	Env   map[string]string `json:"env,omitempty"`
+}
+
+// Rule sets one header on each request to one host. The value names its credential: {github}, {github-basic} or
+// {secret:NAME}.
+type Rule struct {
+	Host   string `json:"host"`
+	Header string `json:"header"`
+	Value  string `json:"value"`
+	// Git limits the rule to the paths of git over HTTPS, so a page of the host gets no credential.
+	Git bool `json:"git,omitempty"`
 }
 
 type GitHub struct {

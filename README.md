@@ -13,13 +13,13 @@ the alternatives that it rejected.
 ```
 your machine                                                 a remote sandbox
 ┌──────────────────────────────┐                             ┌──────────────────────────────────┐
-│ munikey                      │   ssh -R, mutual TLS that   │ munikey-client                   │
-│  Keychain, Infisical         │   belongs to one grant      │  git credential helper           │
-│  profiles, grants, audit  ◄──┼─────────────────────────────┼─ exec -- gh, npm, scripts        │
-│  GitHub App, Linear OAuth    │                             │  MCP at 127.0.0.1:8719/linear    │
+│ munikey                      │   ssh -R, mutual TLS that   │ munikey-client daemon            │
+│  Keychain, Infisical         │   belongs to one grant      │  leases, in memory only          │
+│  profiles, grants, audit  ◄──┼─────────────────────────────┼  egress proxy at :8720           │
+│  GitHub App, Linear OAuth    │                             │  git credential helper           │
+│                              │                             │  MCP at 127.0.0.1:8719/linear    │
 └──────────────────────────────┘                             └──────────────────────────────────┘
 ```
-
 - **A profile** is a named set of rights, such as "dev": two repositories with contents and pull requests, Linear issues
   and comments, and one API key.
 - **A grant** gives one profile to one sandbox until one end time. You approve it once. Inside the grant, the sandbox
@@ -31,8 +31,10 @@ your machine                                                 a remote sandbox
 - **Linear goes through MCP.** Munikey keeps a Linear OAuth sign-in, refreshes it, and reaches Linear's MCP server
   for the agent. It hides and refuses the tools that the profile denies, and it asks you about the tools that need a
   prompt.
-- **Static secrets reach one command at a time**, through `munikey-client exec`. Munikey marks them as weaker,
-  because a copy keeps all its rights until you change it.
+- **Static secrets reach one command at a time**, through `munikey-client exec`, or one request at a time, through
+  the egress proxy. Munikey marks them as weaker, because a copy keeps all its rights until you change it.
+- **The egress proxy adds credentials to requests**, so an agent needs no setup and holds no credential. It runs in
+  the sandbox, in the client daemon, and no other server is needed. See [Egress](#egress).
 - **The channel is end-to-end encrypted.** Each attachment has its own pair of certificates, so an SSH server that ends
   SSH at its edge sees only encrypted bytes.
 - **The audit trail stays on your machine.** It records each grant, each credential that Munikey gave or refused,
@@ -45,11 +47,46 @@ Each service in a profile has an away mode:
 | | tunnel (the default) | lease |
 |---|---|---|
 | While your machine sleeps | the service stops | it works until the lease ends: one hour for GitHub, 24 hours for Linear |
-| What stays in the sandbox | nothing | the last token, until it ends |
+| What stays in the sandbox | nothing | the last token, in the memory of the client daemon, until it ends |
 | The filter of MCP tools | applied by Munikey | applied by the client in the sandbox |
 
-When a grant ends early, Munikey revokes each lease that it gave, where the service can revoke it. A static secret
-is never a lease.
+The client daemon keeps each token in its memory, and never writes one to a disk. In tunnel mode, it gives a token
+again only while Munikey answered in the last 30 seconds. While Munikey answers, it gets a new lease 30 minutes
+before the old one ends, so a lease is ready when your machine sleeps.
+
+When a grant ends early, Munikey revokes each lease that it gave, where the service can revoke it, and the daemon
+drops each credential of the grant. A static secret is never a lease.
+
+## Egress
+
+With `egress = true`, a profile also turns on the egress proxy at `127.0.0.1:8720` in the sandbox. Each new shell of
+the sandbox user sends its HTTPS requests through it, so `gh`, `curl`, git, an SDK and an agent's own tools work with
+no setup and no credential in their environment.
+
+- **For a host of a rule**, the proxy ends TLS with a certificate of a CA that belongs to the sandbox. It sets the
+  header of the rule with the real credential, and sends the request on to the host. It checks the host with the
+  system roots.
+- **Each other connection goes through a tunnel.** The proxy cannot read it.
+- **A profile with GitHub gets three rules**: `api.github.com`, `uploads.github.com`, and git over HTTPS on
+  `github.com`. A page of `github.com` gets no credential. `GH_TOKEN` and `GITHUB_TOKEN` hold the placeholder
+  `munikey-placeholder`, so `gh` sends its requests, and the proxy puts the real token into each one.
+- **A rule of your own** names a host, a header and a secret of the profile, and the variable of the secret holds the
+  placeholder:
+
+  ```toml
+  [[profiles.dev.http]]
+  host = "api.openai.com"
+  header = "Authorization"
+  value = "Bearer {secret:OPENAI_API_KEY}"
+  ```
+
+When Munikey attaches a grant with egress, it puts one line first in `~/.bashrc`, and in `~/.zshrc` and
+`/etc/profile.d` when they exist and the user can write there. The line runs `munikey-client env`, which sets
+`HTTPS_PROXY`, the CA variables of curl, git, Python and Node, and the placeholders. With no grant with egress, it
+prints nothing. Munikey does not change the trust store of the system: only a process with these variables trusts
+the CA. A shell or an agent that started before the grant does not have them, so start a new one.
+
+Linear has no rule. A rule would go around the filter of its MCP tools, so Linear stays on the MCP endpoint.
 
 ## The app
 
@@ -123,7 +160,8 @@ In the sandbox:
 
 ```bash
 git push                                                    # the credential helper asks Munikey
-munikey-client exec --github-env GH_TOKEN -- gh pr list
+gh pr list                                                  # with egress: the proxy adds the token
+munikey-client exec --github-env GH_TOKEN -- gh pr list     # without egress
 munikey-client exec --secret OPENAI_API_KEY -- python eval.py
 claude mcp add --transport http linear http://127.0.0.1:8719/linear
 munikey-client status
@@ -135,6 +173,9 @@ munikey-client status
 - An agent that a prompt injection steers can misuse the rights inside a grant. Keep profiles narrow, and use prompts
   for destructive tools.
 - The provider of a sandbox controls the VM, and can read its memory.
+- The client daemon keeps the credentials of a grant in its memory, and the key of the proxy CA is a file of the
+  sandbox user. That user and root can read both. Egress keeps a credential out of the agent's environment, its
+  files and its transcripts, not out of reach of that user.
 
 ## Development
 
