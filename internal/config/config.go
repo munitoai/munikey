@@ -58,6 +58,8 @@ type Profile struct {
 	MCP     map[string]*MCP   `toml:"mcp"`
 	Linear  *MCP              `toml:"linear"`
 	Secrets map[string]string `toml:"secrets"`
+	// Keys names connected API keys, such as OPENAI_API_KEY. Each one adds its secret and the rule of its host.
+	Keys []string `toml:"keys"`
 	// Egress turns on the proxy in the sandbox, which adds credentials to requests to the hosts of the profile.
 	Egress bool       `toml:"egress"`
 	HTTP   []HTTPRule `toml:"http"`
@@ -312,7 +314,12 @@ func (p *Profile) check() error {
 		p.MaxGrant.Duration = DefaultMaxGrant
 	}
 	if p.GitHub == nil && len(p.MCP) == 0 && len(p.Secrets) == 0 {
-		return fmt.Errorf("it gives nothing: add github, mcp or secrets")
+		return fmt.Errorf("it gives nothing: add github, mcp, keys or secrets")
+	}
+	for _, name := range p.Keys {
+		if _, ok := p.Secrets[name]; !ok {
+			return fmt.Errorf("no connected key %s: run munikey connect key", name)
+		}
 	}
 	if g := p.GitHub; g != nil {
 		if g.API == "" {

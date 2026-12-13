@@ -38,6 +38,8 @@ Usage:
   munikey connect github [--org NAME]                         make your own GitHub App in two clicks
   munikey connect mcp URL [--name NAME]                       sign in to a remote MCP server, such as Notion's
   munikey connect linear                                      the same, for Linear's MCP server
+  munikey connect key openai|anthropic|gemini|munito          keep an API key; the proxy adds it to each request
+  munikey connect key NAME --host HOST [--header H] [--value "Bearer {secret:NAME}"]
   munikey connections                                         show the connected accounts
   munikey disconnect github|NAME
   munikey grant start [--profile NAME] (--target SSH_DESTINATION | --all) [--for 8h]
@@ -397,10 +399,70 @@ func login(ctx context.Context, args []string) error {
 	return nil
 }
 
+// connectKey keeps an API key. It reads the key from stdin, or asks for it in the terminal with no echo.
+func connectKey(ctx context.Context, args []string) error {
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return errors.New("connect key needs a preset (openai, anthropic, gemini, munito) or the name of a variable")
+	}
+	req := broker.KeyRequest{}
+	if _, ok := config.KeyPresets[args[0]]; ok {
+		req.Preset = args[0]
+	} else {
+		req.Name = args[0]
+	}
+	fs := flag.NewFlagSet("connect key", flag.ContinueOnError)
+	fs.StringVar(&req.Host, "host", "", "the host whose requests get the key, such as api.example.com")
+	fs.StringVar(&req.Header, "header", "", "the header that holds the key (Authorization)")
+	fs.StringVar(&req.Value, "value", "", "the value of the header, with the key as {secret:NAME} (Bearer {secret:NAME})")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if req.Preset == "" && req.Host == "" {
+		return errors.New("give --host, the host whose requests get the key")
+	}
+	key, err := readKey("Paste the key, then press Return: ")
+	if err != nil {
+		return err
+	}
+	req.Key = key
+	var view broker.ConnectionView
+	if err := call(ctx, http.MethodPost, "/v1/keys", req, &view); err != nil {
+		return err
+	}
+	fmt.Printf("Connected: %s. Munikey keeps the key in your Keychain, and the sandbox gets a placeholder.\n", view.Detail)
+	return nil
+}
+
+func readKey(prompt string) (string, error) {
+	if !terminal() {
+		data, err := io.ReadAll(io.LimitReader(os.Stdin, 64<<10))
+		return strings.TrimSpace(string(data)), err
+	}
+	fmt.Fprint(os.Stderr, prompt)
+	echo := func(on string) {
+		cmd := exec.Command("stty", on)
+		cmd.Stdin = os.Stdin
+		_ = cmd.Run()
+	}
+	echo("-echo")
+	defer func() {
+		echo("echo")
+		fmt.Fprintln(os.Stderr)
+	}()
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && line == "" {
+		return "", err
+	}
+	return strings.TrimSpace(line), nil
+}
+
 // connect runs a flow of the service, and waits until the person finishes it in the browser.
 func connect(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "key" {
+		return connectKey(ctx, args[1:])
+	}
 	if len(args) == 0 || (args[0] != "github" && args[0] != "mcp" && args[0] != "linear") {
-		return errors.New("connect needs github, mcp URL, or linear")
+		return errors.New("connect needs github, mcp URL, linear, or key")
 	}
 	req := broker.ConnectRequest{Service: args[0]}
 	rest := args[1:]
@@ -463,7 +525,7 @@ func connections(ctx context.Context) error {
 
 func disconnect(ctx context.Context, args []string) error {
 	if len(args) != 1 {
-		return errors.New("disconnect needs github, or the name of an MCP server")
+		return errors.New("disconnect needs github, or the name of an MCP server or a key")
 	}
 	if err := call(ctx, http.MethodDelete, "/v1/connections/"+args[0], nil, nil); err != nil {
 		return err

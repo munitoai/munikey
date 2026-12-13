@@ -226,6 +226,18 @@ func (d *Daemon) controlHandler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, view)
 	})
+	mux.HandleFunc("POST /v1/keys", func(w http.ResponseWriter, r *http.Request) {
+		var req KeyRequest
+		if !readJSON(w, r, &req) {
+			return
+		}
+		view, err := d.Connector.AddKey(r.Context(), req)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, view)
+	})
 	mux.HandleFunc("GET /v1/connect/{state}", func(w http.ResponseWriter, r *http.Request) {
 		view, ok := d.Connector.Flow(r.PathValue("state"))
 		if !ok {

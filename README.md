@@ -133,6 +133,7 @@ and you copy no key.
 munikey connect github              # or: munikey connect github --org acme
 munikey connect mcp https://mcp.notion.com/mcp
 munikey connect linear              # the same as: munikey connect mcp https://mcp.linear.app/mcp
+munikey connect key openai          # also anthropic, gemini, munito, or NAME --host HOST
 ```
 
 - **GitHub:** Munikey makes a GitHub App of your own. In the browser, you click **Create GitHub App**, then you choose
@@ -140,12 +141,15 @@ munikey connect linear              # the same as: munikey connect mcp https://m
   No server of Munito holds a key, so each token that Munikey mints stays narrow and yours.
 - **An MCP server:** Munikey finds the OAuth server of the MCP server, registers itself there, and you approve it
   once. No app is needed. Its name comes from its host, such as `notion` from `mcp.notion.com`, or from `--name`.
+- **An API key:** you paste it once. It goes to your Keychain, the sandbox gets a placeholder in `OPENAI_API_KEY`,
+  and the egress proxy puts the key in each request to `api.openai.com`.
 
 With no file of profiles, the profile `dev` gives each connected account: GitHub, with the egress proxy and a lease of
-one hour, and each MCP server. `munikey connections` shows what is connected, and `munikey disconnect` deletes it.
+one hour, each MCP server, and each API key. `munikey connections` shows what is connected, and `munikey disconnect`
+deletes it.
 
 For more than one profile, write `~/.config/munikey/munikey.toml` from [examples/munikey.toml](examples/munikey.toml).
-An empty `github` or `mcp.NAME` section uses the connection. A profile can also name an app, a key or a static token
+An empty `github` or `mcp.NAME` section uses the connection, and `keys = ["OPENAI_API_KEY"]` adds a connected key. A profile can also name an app, a key or a static token
 of its own, and `munikey login NAME --profile PROFILE` signs in with an OAuth client of your own, such as a Linear
 OAuth app, which can act as an
 app user. `munikey check --mint` reads each source, and mints one GitHub token and revokes it at once.

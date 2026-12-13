@@ -3,8 +3,11 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"time"
 )
 
@@ -13,6 +16,8 @@ import (
 type Connections struct {
 	GitHub *GitHubConnection         `json:"github,omitempty"`
 	MCP    map[string]*MCPConnection `json:"mcp,omitempty"`
+	// Keys are API keys by the name of their variable, such as OPENAI_API_KEY. Each one has the rule of its host.
+	Keys map[string]*KeyConnection `json:"keys,omitempty"`
 	// Linear is where an older file kept the sign-in of Linear's MCP server. Munikey reads it as MCP["linear"].
 	Linear *MCPConnection `json:"linear,omitempty"`
 }
@@ -46,6 +51,29 @@ type MCPConnection struct {
 	Resource  string    `json:"resource"`
 	Scopes    []string  `json:"scopes"`
 	Connected time.Time `json:"connected"`
+}
+
+// KeyConnection is an API key in the Keychain, and the header that the egress proxy sets with it on each request to
+// its host. The sandbox gets only a placeholder in the variable.
+type KeyConnection struct {
+	Secret    string    `json:"secret"`
+	Host      string    `json:"host"`
+	Header    string    `json:"header"`
+	Value     string    `json:"value"`
+	Connected time.Time `json:"connected"`
+}
+
+// KeyPreset is a known API: where its key goes, so the person gives only the key.
+type KeyPreset struct {
+	Name, Title, Host, Header, Value string
+}
+
+// KeyPresets are the APIs whose rules Munikey knows. Each value names the key as {secret:NAME}.
+var KeyPresets = map[string]KeyPreset{
+	"openai":    {"OPENAI_API_KEY", "OpenAI", "api.openai.com", "Authorization", "Bearer {secret:OPENAI_API_KEY}"},
+	"anthropic": {"ANTHROPIC_API_KEY", "Anthropic", "api.anthropic.com", "x-api-key", "{secret:ANTHROPIC_API_KEY}"},
+	"gemini":    {"GEMINI_API_KEY", "Gemini", "generativelanguage.googleapis.com", "x-goog-api-key", "{secret:GEMINI_API_KEY}"},
+	"munito":    {"MUNITO_API_KEY", "Munito", "api.munito.ai", "Authorization", "Bearer {secret:MUNITO_API_KEY}"},
 }
 
 // ConnectionsPath is connections.json beside the file of the profiles.
@@ -100,7 +128,9 @@ func (c *Connections) Save(path string) error {
 }
 
 // Empty says that no account is connected.
-func (c *Connections) Empty() bool { return c == nil || (c.GitHub == nil && len(c.MCP) == 0) }
+func (c *Connections) Empty() bool {
+	return c == nil || (c.GitHub == nil && len(c.MCP) == 0 && len(c.Keys) == 0)
+}
 
 // DefaultPermissions are what a profile with no permissions of its own gets from a GitHub App: the rights to write
 // code, pull requests and issues, when the app has them.
@@ -120,6 +150,10 @@ func defaultConfig(c *Connections) Config {
 		}
 		p.MCP[name] = &MCP{}
 	}
+	for name := range c.Keys {
+		p.Keys = append(p.Keys, name)
+	}
+	sort.Strings(p.Keys)
 	return Config{Profiles: map[string]*Profile{"dev": p}}
 }
 
@@ -152,6 +186,21 @@ func (p *Profile) connect(c *Connections) {
 			}
 		}
 	}
+	// Each key that the profile names brings its secret, its placeholder and the rule of its host.
+	for _, name := range p.Keys {
+		key := c.Keys[name]
+		if key == nil {
+			continue
+		}
+		if p.Secrets == nil {
+			p.Secrets = map[string]string{}
+		}
+		if p.Secrets[name] == "" {
+			p.Secrets[name] = key.Secret
+		}
+		p.Egress = true
+		p.HTTP = append(p.HTTP, HTTPRule{Host: key.Host, Header: key.Header, Value: key.Value})
+	}
 	for name, m := range p.MCP {
 		conn := c.MCP[name]
 		if conn == nil || m.ClientID != "" || m.Token != "" {
@@ -167,4 +216,21 @@ func (p *Profile) connect(c *Connections) {
 		}
 	}
 
+}
+
+// CheckKey checks a key before Munikey keeps it: a variable name, a plain host, a header name, and a value that names
+// the key as {secret:NAME}.
+func CheckKey(name string, key KeyConnection) error {
+	if !envName(name) {
+		return fmt.Errorf("%q is not an environment variable name", name)
+	}
+	p := &Profile{Secrets: map[string]string{name: key.Secret}, Egress: true}
+	rule := HTTPRule{Host: key.Host, Header: key.Header, Value: key.Value}
+	if err := p.checkRule(rule); err != nil {
+		return err
+	}
+	if !slices.Contains(secretNames(key.Value), name) {
+		return fmt.Errorf("the value must name the key as {secret:%s}", name)
+	}
+	return nil
 }

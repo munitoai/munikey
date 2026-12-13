@@ -82,6 +82,76 @@ type ConnectRequest struct {
 	Name    string `json:"name,omitempty"`
 }
 
+// KeyRequest keeps an API key. Preset names a known API, such as openai, and fills each other field but the key.
+type KeyRequest struct {
+	Preset string `json:"preset,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Host   string `json:"host,omitempty"`
+	Header string `json:"header,omitempty"`
+	Value  string `json:"value,omitempty"`
+	Key    string `json:"key"`
+}
+
+// AddKey keeps an API key in the Keychain, with the rule that the egress proxy uses for it. The key never reaches a
+// file, and the sandbox gets only a placeholder.
+func (c *Connector) AddKey(ctx context.Context, req KeyRequest) (ConnectionView, error) {
+	if req.Preset != "" {
+		preset, ok := config.KeyPresets[req.Preset]
+		if !ok {
+			return ConnectionView{}, refusal(fmt.Sprintf("no preset %q: Munikey knows %s", req.Preset, strings.Join(presetNames(), ", ")))
+		}
+		req.Name, req.Host, req.Header, req.Value = preset.Name, preset.Host, preset.Header, preset.Value
+	}
+	if req.Header == "" {
+		req.Header = "Authorization"
+	}
+	if req.Value == "" {
+		req.Value = "Bearer {secret:" + req.Name + "}"
+	}
+	key := strings.TrimSpace(req.Key)
+	if key == "" {
+		return ConnectionView{}, refusal("give the key")
+	}
+	conn := config.KeyConnection{Secret: c.SecretRef("key-" + req.Name), Host: strings.ToLower(req.Host), Header: req.Header,
+		Value: req.Value, Connected: c.Now()}
+	if err := config.CheckKey(req.Name, conn); err != nil {
+		return ConnectionView{}, refusal(err.Error())
+	}
+	if err := c.Resolver.Set(ctx, conn.Secret, key); err != nil {
+		return ConnectionView{}, fmt.Errorf("store the key: %w", err)
+	}
+	if err := c.save(func(conns *config.Connections) {
+		if conns.Keys == nil {
+			conns.Keys = map[string]*config.KeyConnection{}
+		}
+		conns.Keys[req.Name] = &conn
+	}); err != nil {
+		return ConnectionView{}, err
+	}
+	c.changed()
+	return keyView(req.Name, &conn), nil
+}
+
+func presetNames() []string {
+	names := make([]string, 0, len(config.KeyPresets))
+	for name := range config.KeyPresets {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func keyView(name string, k *config.KeyConnection) ConnectionView {
+	title := name
+	for _, preset := range config.KeyPresets {
+		if preset.Name == name && preset.Host == k.Host {
+			title = preset.Title
+		}
+	}
+	return ConnectionView{Service: name, Kind: "key", Title: title, Connected: true, Since: k.Connected,
+		Detail: fmt.Sprintf("%s, in the header %s on %s", name, k.Header, k.Host)}
+}
+
 // ConnectionView is what the app shows of one connection.
 type ConnectionView struct {
 	// Service is github, or the name of an MCP server.
@@ -242,6 +312,14 @@ func (c *Connector) Connections() ([]ConnectionView, error) {
 		views = append(views, ConnectionView{Service: name, Kind: "mcp", URL: m.URL, Title: title, Connected: true, Since: m.Connected,
 			Detail: fmt.Sprintf("%s, as you, with %s", m.URL, strings.Join(m.Scopes, " and "))})
 	}
+	keys := make([]string, 0, len(conns.Keys))
+	for name := range conns.Keys {
+		keys = append(keys, name)
+	}
+	sort.Strings(keys)
+	for _, name := range keys {
+		views = append(views, keyView(name, conns.Keys[name]))
+	}
 	return views, nil
 }
 
@@ -259,6 +337,11 @@ func (c *Connector) Disconnect(ctx context.Context, service string) error {
 		}
 		ref, conns.GitHub = conns.GitHub.PrivateKey, nil
 	default:
+		if k := conns.Keys[service]; k != nil {
+			ref = k.Secret
+			delete(conns.Keys, service)
+			break
+		}
 		m := conns.MCP[service]
 		if m == nil {
 			return refusal(fmt.Sprintf("no connection %q", service))

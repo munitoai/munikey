@@ -153,6 +153,7 @@ private struct ConnectionsSettings: View {
                     }
                 }
             }
+            AddKeySection()
             if let error = model.connectError {
                 Section {
                     Label(error, systemImage: "exclamationmark.triangle")
@@ -171,6 +172,48 @@ private struct ConnectionsSettings: View {
         Task {
             await model.connect(ConnectRequest(service: "mcp", url: address))
             if model.connectError == nil { serverURL = "" }
+        }
+    }
+}
+
+private struct AddKeySection: View {
+    @Environment(BrokerModel.self) private var model
+    @ViewState private var preset = "openai"
+    @ViewState private var name = ""
+    @ViewState private var host = ""
+    @ViewState private var key = ""
+
+    private static let presets = [("openai", "OpenAI"), ("anthropic", "Anthropic"), ("gemini", "Gemini"), ("munito", "Munito"), ("", "Other")]
+
+    var body: some View {
+        Section {
+            Picker("API", selection: $preset) {
+                ForEach(Self.presets, id: \.0) { Text($0.1).tag($0.0) }
+            }
+            if preset.isEmpty {
+                TextField("Variable", text: $name, prompt: Text("ACME_API_KEY"))
+                TextField("Host", text: $host, prompt: Text("api.acme.com"))
+            }
+            HStack {
+                SecureField("Key", text: $key)
+                Button("Add") {
+                    let request = preset.isEmpty
+                        ? KeyRequest(name: name, host: host, key: key)
+                        : KeyRequest(preset: preset, key: key)
+                    Task {
+                        if await model.addKey(request) {
+                            key = ""
+                        }
+                    }
+                }
+                .disabled(key.isEmpty || (preset.isEmpty && (name.isEmpty || host.isEmpty)))
+            }
+        } header: {
+            Text("Add an API Key")
+        } footer: {
+            Text("The key stays in your Keychain. The sandbox gets a placeholder, and the proxy puts the key in each request to the host.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 }
@@ -206,9 +249,11 @@ private struct ConnectionRow: View {
                             Task { await model.disconnect(service: connection.service) }
                         }
                     }
-                    Button(connection.connected ? "Connect Again…" : "Connect…") { Task { await model.connect(request) } }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(model.connecting != nil)
+                    if connection.kind != "key" {
+                        Button(connection.connected ? "Connect Again…" : "Connect…") { Task { await model.connect(request) } }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(model.connecting != nil)
+                    }
                 }
             }
             if let organization, !connection.connected {

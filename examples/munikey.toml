@@ -44,6 +44,7 @@ away = "lease"
 OPENAI_API_KEY = "infisical:/agents/OPENAI_API_KEY"
 
 # With egress, a rule sets one header on each request to one host. OPENAI_API_KEY in the sandbox holds a placeholder.
+# A key of munikey connect key needs no rule here: keys = ["OPENAI_API_KEY"] in the profile adds the key and its rule.
 [[profiles.dev.http]]
 host = "api.openai.com"
 header = "Authorization"

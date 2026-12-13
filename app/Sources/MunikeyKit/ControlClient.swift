@@ -40,6 +40,10 @@ public struct ControlClient: Sendable {
         try await call("POST", "/v1/connect", body: try JSON.encoder.encode(request))
     }
 
+    public func addKey(_ request: KeyRequest) async throws -> ConnectionInfo {
+        try await call("POST", "/v1/keys", body: try JSON.encoder.encode(request))
+    }
+
     public func disconnect(service: String) async throws {
         let _: Empty = try await call("DELETE", "/v1/connections/\(service)")
     }

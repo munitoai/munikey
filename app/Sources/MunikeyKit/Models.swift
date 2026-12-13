@@ -140,6 +140,21 @@ public struct ConnectionInfo: Codable, Sendable, Hashable, Identifiable {
     public var id: String { service }
 }
 
+/// An API key to keep. A preset, such as openai, names where the key goes.
+public struct KeyRequest: Codable, Sendable, Hashable {
+    public var preset: String?
+    public var name: String?
+    public var host: String?
+    public var key: String
+
+    public init(preset: String? = nil, name: String? = nil, host: String? = nil, key: String) {
+        self.preset = preset
+        self.name = name
+        self.host = host
+        self.key = key
+    }
+}
+
 /// One run of munikey connect, which ends in the browser.
 public struct ConnectFlow: Codable, Sendable, Hashable {
     public var state: String
