@@ -115,12 +115,12 @@ func (a *attachment) serve() error {
 }
 
 // The first step in the sandbox: write the grant file and the ID of the attachment, remove a stale socket, and say
-// what the sandbox has. The client 0.1 kept its leases in lease.json, so the step removes that file too.
+// what the sandbox has.
 const prepareScript = `set -e
 umask 077
 D="$HOME/.munikey"
 mkdir -p "$D/bin"
-rm -f "$D/munikey.sock" "$D/lease.json"
+rm -f "$D/munikey.sock"
 printf '%%s' '%[1]s' | base64 -d > "$D/grant.json.tmp"
 mv "$D/grant.json.tmp" "$D/grant.json"
 printf '%%s\n' '%[2]s' > "$D/attach"
@@ -295,7 +295,7 @@ func (a *attachment) stop(clean bool) {
 		if a.client != "" {
 			unwire = fmt.Sprintf(`; if [ -x %[1]s ]; then %[1]s unwire >>"$D/serve.log" 2>&1 || true; fi`, shellQuote(a.client))
 		}
-		_, _ = a.d.Remote.Run(ctx, a.Target, `D="$HOME/.munikey"; rm -f "$D/grant.json" "$D/attach" "$D/lease.json" "$D/munikey.sock"`+unwire, nil)
+		_, _ = a.d.Remote.Run(ctx, a.Target, `D="$HOME/.munikey"; rm -f "$D/grant.json" "$D/attach" "$D/munikey.sock"`+unwire, nil)
 	}
 }
 
@@ -385,10 +385,6 @@ func (a *attachment) handler() http.Handler {
 			return
 		}
 		event := Event{Event: "token", Service: req.Service, Detail: req.Repository}
-		// "linear" is the name of the service in the client 0.1.
-		if req.Service == "linear" {
-			req.Service = wire.MCPService("linear")
-		}
 		name, isMCP := strings.CutPrefix(req.Service, "mcp:")
 		switch {
 		case req.Service == "github":

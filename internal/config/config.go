@@ -54,9 +54,8 @@ type Profile struct {
 	Name     string   `toml:"-"`
 	MaxGrant Duration `toml:"max_grant"`
 	GitHub   *GitHub  `toml:"github"`
-	// MCP holds the remote MCP servers of the profile, by name. Linear is an older name of MCP["linear"].
+	// MCP holds the remote MCP servers of the profile, by name.
 	MCP     map[string]*MCP   `toml:"mcp"`
-	Linear  *MCP              `toml:"linear"`
 	Secrets map[string]string `toml:"secrets"`
 	// Keys names connected API keys, such as OPENAI_API_KEY. Each one adds its secret and the rule of its host.
 	Keys []string `toml:"keys"`
@@ -170,10 +169,6 @@ type MCP struct {
 	DenyTools  []string          `toml:"deny_tools"`
 	AskTools   []string          `toml:"ask_tools"`
 	Away       string            `toml:"away"`
-	// The older keys of [profiles.NAME.linear], for an OAuth app of Linear's API.
-	OldMCP   string `toml:"mcp"`
-	OldAPI   string `toml:"api"`
-	OldActor string `toml:"actor"`
 }
 
 // Title is the name that a person reads: Linear for linear, and the name itself for each other server.
@@ -292,9 +287,6 @@ func (c *Config) check() error {
 	}
 	for name, p := range c.Profiles {
 		p.Name = name
-		if err := p.aliases(); err != nil {
-			return fmt.Errorf("profile %s: %w", name, err)
-		}
 		for mcpName, m := range p.MCP {
 			if m == nil {
 				p.MCP[mcpName] = &MCP{}
@@ -368,53 +360,6 @@ func (p *Profile) check() error {
 			return fmt.Errorf("http rule for %q: %w", rule.Host, err)
 		}
 	}
-	return nil
-}
-
-// aliases reads [profiles.NAME.linear] as mcp.linear. Its client_id names an OAuth app of Linear's API, which acts
-// as an app user unless actor says user.
-func (p *Profile) aliases() error {
-	if p.Linear == nil {
-		return nil
-	}
-	if p.MCP["linear"] != nil {
-		return fmt.Errorf("give linear or mcp.linear, not both")
-	}
-	l := p.Linear
-	if l.URL == "" {
-		l.URL = l.OldMCP
-	}
-	if l.URL == "" {
-		l.URL = LinearMCP
-	}
-	if l.ClientID != "" && l.TokenURL == "" && l.Resource == "" {
-		api := strings.TrimRight(l.OldAPI, "/")
-		if api == "" {
-			api = "https://api.linear.app"
-		}
-		l.TokenURL, l.RevokeURL = api+"/oauth/token", api+"/oauth/revoke"
-		if l.Authorize == "" {
-			l.Authorize = "https://linear.app/oauth/authorize"
-		}
-		actor := l.OldActor
-		if actor == "" {
-			actor = "app"
-		}
-		if actor != "app" && actor != "user" {
-			return fmt.Errorf("linear: actor is app or user")
-		}
-		if l.Params == nil {
-			l.Params = map[string]string{}
-		}
-		l.Params["actor"], l.Params["prompt"] = actor, "consent"
-		if len(l.Scopes) == 0 {
-			l.Scopes = []string{"read", "issues:create", "comments:create"}
-		}
-	}
-	if p.MCP == nil {
-		p.MCP = map[string]*MCP{}
-	}
-	p.MCP["linear"], p.Linear = l, nil
 	return nil
 }
 
