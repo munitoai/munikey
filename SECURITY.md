@@ -19,6 +19,9 @@ profile, for a limited time, after one approval.
 - **A grant ends**: at its end time, when you revoke it, or when its sandbox detaches. Munikey then revokes each
   lease that it gave, where the service can revoke it, and the client daemon drops each credential of the grant.
 - **No token is written to a disk in the sandbox.** The client daemon keeps each token and lease in its memory.
+- **Another user of the sandbox cannot use a grant.** The egress proxy and the MCP endpoint listen on TCP ports, so
+  each asks for a password that only the sandbox user can read. `munikey-client mcp linear` and the other commands
+  reach the daemon through a socket that only the sandbox user can open.
 - **The egress proxy trusts no one by default.** Only a process with the variables of `munikey-client env` trusts its
   CA, and Munikey never changes the trust store of the system. The proxy opens only the connections to the hosts of
   the rules, and checks each host with the system roots.
@@ -38,8 +41,6 @@ profile, for a limited time, after one approval.
 - **The sandbox user can read what the client daemon holds**: the credentials of the grant in its memory, and the
   key of the CA of the egress proxy in `~/.munikey`. Root can too. Egress keeps a credential out of the agent's
   environment and transcripts, not out of reach of that user.
-- **The MCP endpoint at 127.0.0.1:8719 has no password.** Another user of the sandbox can call it. The egress proxy
-  asks for a password that only the sandbox user can read.
 - **A process of your own account can reach the control socket of Munikey**, as it can read your files. The approval
   with Touch ID proves that you are there. It is not a wall against software that already runs as you.
 

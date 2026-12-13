@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -80,8 +81,12 @@ func TestTheProxyAddsTheCredentialsOfTheGrantToItsHostsOnly(t *testing.T) {
 	if !strings.HasPrefix(string(rc), `[ -r "$HOME/.munikey/env.sh" ]`) {
 		t.Fatalf(".bashrc %q", rc)
 	}
-	if script, _ := os.ReadFile(filepath.Join(c.Dir, wire.EnvName)); !strings.Contains(string(script), "env 2>/dev/null") {
+	if script, _ := os.ReadFile(filepath.Join(c.Dir, wire.EnvName)); !strings.Contains(string(script), "env 2>/dev/null") ||
+		!strings.Contains(string(script), "BASH_ENV") {
 		t.Fatalf("env.sh %q", script)
+	}
+	if attach, _ := os.ReadFile(filepath.Join(c.Dir, wire.AttachName)); strings.TrimSpace(string(attach)) != c.Grant.Attach {
+		t.Fatalf("the attach file holds %q, and the grant names %q", attach, c.Grant.Attach)
 	}
 	var env strings.Builder
 	if err := client.Env(c.Dir, &env, nil); err != nil {
@@ -89,7 +94,8 @@ func TestTheProxyAddsTheCredentialsOfTheGrantToItsHostsOnly(t *testing.T) {
 	}
 	password, _ := os.ReadFile(filepath.Join(c.Dir, wire.PasswordName))
 	for _, want := range []string{"export HTTPS_PROXY='http://munikey:" + strings.TrimSpace(string(password)) + "@127.0.0.1:8720'",
-		"export GH_TOKEN='munikey-placeholder'", "export SSL_CERT_FILE=", "export NODE_EXTRA_CA_CERTS="} {
+		"export GH_TOKEN='munikey-placeholder'", "export SSL_CERT_FILE=", "export NODE_EXTRA_CA_CERTS=",
+		"export MUNIKEY_ATTACH='" + c.Grant.Attach + "'", "export MUNIKEY_VARS='HTTPS_PROXY https_proxy SSL_CERT_FILE"} {
 		if !strings.Contains(env.String(), want) {
 			t.Fatalf("env lacks %q:\n%s", want, env.String())
 		}
@@ -173,7 +179,10 @@ func TestTheProxyAddsTheCredentialsOfTheGrantToItsHostsOnly(t *testing.T) {
 	}
 	env.Reset()
 	if err := client.Env(c.Dir, &env, nil); err != nil || env.Len() != 0 {
-		t.Fatalf("env after the grant: %q %v", env.String(), err)
+		t.Fatalf("env after the grant, in a new shell: %q %v", env.String(), err)
+	}
+	if _, err := os.Stat(filepath.Join(c.Dir, wire.AttachName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the attach file stayed: %v", err)
 	}
 	if _, err := client.Connect(c.Dir); err != nil {
 		t.Fatalf("the daemon stopped with the grant: %v", err)

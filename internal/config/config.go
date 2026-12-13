@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/munitoai/munikey/internal/wire"
 )
 
 const (
@@ -67,7 +69,7 @@ type HTTPRule struct {
 }
 
 // Placeholder is the value of a variable whose real value the proxy adds to each request instead.
-const Placeholder = "munikey-placeholder"
+const Placeholder = wire.Placeholder
 
 // GitHubRules are the rules that egress adds for GitHub: its API and git over HTTPS.
 func GitHubRules() []HTTPRule {

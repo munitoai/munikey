@@ -5,11 +5,14 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -141,5 +144,96 @@ func TestAShellQuoteKeepsEachCharacter(t *testing.T) {
 	}
 	if got := mergeList(" example.com,localhost,", "localhost", "127.0.0.1"); got != "localhost,127.0.0.1,example.com" {
 		t.Fatal(got)
+	}
+}
+
+func TestEnvRemovesTheVariablesOfAnEndedGrantAndKeepsThePersonsOwn(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MUNIKEY_VARS", "HTTPS_PROXY GH_TOKEN OPENAI_API_KEY SSL_CERT_FILE NODE_USE_ENV_PROXY")
+	t.Setenv("MUNIKEY_ATTACH", "a_old")
+	t.Setenv("HTTPS_PROXY", "http://munikey:pw@"+wire.ProxyAddress)
+	t.Setenv("GH_TOKEN", wire.Placeholder)
+	t.Setenv("OPENAI_API_KEY", "set-by-the-person")
+	t.Setenv("SSL_CERT_FILE", filepath.Join(dir, wire.BundleName))
+	t.Setenv("NODE_USE_ENV_PROXY", "1")
+	var out strings.Builder
+	if err := Env(dir, &out, nil); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	for _, want := range []string{"unset HTTPS_PROXY\n", "unset GH_TOKEN\n", "unset SSL_CERT_FILE\n", "unset NODE_USE_ENV_PROXY\n",
+		"unset MUNIKEY_VARS\n", "unset MUNIKEY_ATTACH\n"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("env lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "OPENAI_API_KEY") || strings.Contains(got, "export") {
+		t.Fatalf("env changed a variable of the person:\n%s", got)
+	}
+
+	// A grant with no egress names its attachment, so the next shell does not ask again.
+	file := wire.GrantFile{Version: wire.Version, Attach: "a_new", Expires: time.Now().Add(time.Hour)}
+	data, _ := json.Marshal(file)
+	_ = os.WriteFile(filepath.Join(dir, wire.GrantName), data, 0o600)
+	out.Reset()
+	if err := Env(dir, &out, nil); err != nil || !strings.HasSuffix(out.String(), "export MUNIKEY_ATTACH='a_new'\n") {
+		t.Fatalf("no egress: %q %v", out.String(), err)
+	}
+}
+
+func TestTheStdioBridgeCarriesEachMessageAndKeepsTheSession(t *testing.T) {
+	var mu sync.Mutex
+	sessions := map[string]string{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var head struct {
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal(body, &head)
+		mu.Lock()
+		sessions[head.Method] = r.Header.Get("Mcp-Session-Id")
+		mu.Unlock()
+		switch {
+		case strings.Contains(string(body), `"initialize"`):
+			w.Header().Set("Mcp-Session-Id", "s-1")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+		case strings.Contains(string(body), `"notifications/initialized"`):
+			w.WriteHeader(http.StatusAccepted)
+		case strings.Contains(string(body), `"tools/list"`):
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\ndata: \"result\":{}}\n\n")
+		default:
+			http.Error(w, "the grant has ended", http.StatusServiceUnavailable)
+		}
+	}))
+	defer server.Close()
+	local := &Local{HTTP: &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", server.Listener.Addr().String())
+	}}}}
+	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}` + "\n" +
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n\n" +
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n" +
+		`{"jsonrpc":"2.0","id":"x","method":"tools/call"}` + "\n")
+	var out strings.Builder
+	if err := MCPStdio(context.Background(), local, "linear", in, &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 3 || lines[0] != `{"jsonrpc":"2.0","id":1,"result":{}}` {
+		t.Fatalf("lines %q", lines)
+	}
+	joined := strings.Join(lines[1:], "\n")
+	if !strings.Contains(joined, `{"jsonrpc":"2.0","id":2,"result":{}}`) {
+		t.Fatalf("the stream: %q", lines)
+	}
+	if !strings.Contains(joined, `"id":"x"`) || !strings.Contains(joined, "the grant has ended") {
+		t.Fatalf("the failed call: %q", lines)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if sessions["initialize"] != "" || sessions["tools/list"] != "s-1" || sessions["notifications/initialized"] != "s-1" {
+		t.Fatalf("sessions %q", sessions)
 	}
 }
