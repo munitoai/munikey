@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -42,8 +43,10 @@ type Connector struct {
 	// SecretRef names where a secret of a connection goes: the Keychain on a Mac.
 	SecretRef func(name string) string
 	Path      string
-	OnChange  func()
-	Now       func() time.Time
+	// MunitoAuth is where `munito login` saves its key.
+	MunitoAuth string
+	OnChange   func()
+	Now        func() time.Time
 
 	mu     sync.Mutex
 	flows  map[string]*flow
@@ -90,6 +93,8 @@ type KeyRequest struct {
 	Header string `json:"header,omitempty"`
 	Value  string `json:"value,omitempty"`
 	Key    string `json:"key"`
+	// From names where the service reads the key itself: munito-login, the key that `munito login` saved.
+	From string `json:"from,omitempty"`
 }
 
 // AddKey keeps an API key in the Keychain, with the rule that the egress proxy uses for it. The key never reaches a
@@ -107,6 +112,16 @@ func (c *Connector) AddKey(ctx context.Context, req KeyRequest) (ConnectionView,
 	}
 	if req.Value == "" {
 		req.Value = "Bearer {secret:" + req.Name + "}"
+	}
+	if req.From == "munito-login" {
+		saved, err := c.munitoLogin()
+		if err != nil {
+			return ConnectionView{}, err
+		}
+		req.Key = saved.APIKey
+		if saved.Host != "" {
+			req.Host = saved.Host
+		}
 	}
 	key := strings.TrimSpace(req.Key)
 	if key == "" {
@@ -130,6 +145,32 @@ func (c *Connector) AddKey(ctx context.Context, req KeyRequest) (ConnectionView,
 	}
 	c.changed()
 	return keyView(req.Name, &conn), nil
+}
+
+// munitoSaved is the key that `munito login` saved, and the host of its API.
+type munitoSaved struct {
+	APIKey string
+	Host   string
+}
+
+// munitoLogin reads ~/.config/munito/auth.json, where `munito login` saves its key.
+func (c *Connector) munitoLogin() (munitoSaved, error) {
+	data, err := os.ReadFile(c.MunitoAuth)
+	if err != nil {
+		return munitoSaved{}, refusal("no key of munito login: run munito login first")
+	}
+	var saved struct {
+		APIKey string `json:"apiKey"`
+		Host   string `json:"host"`
+	}
+	if json.Unmarshal(data, &saved) != nil || saved.APIKey == "" {
+		return munitoSaved{}, refusal("the file of munito login holds no key")
+	}
+	host := saved.Host
+	if u, err := url.Parse(saved.Host); err == nil && u.Host != "" {
+		host = u.Hostname()
+	}
+	return munitoSaved{APIKey: saved.APIKey, Host: host}, nil
 }
 
 func presetNames() []string {
@@ -159,12 +200,18 @@ type ConnectionView struct {
 	Kind    string `json:"kind"`
 	URL     string `json:"url,omitempty"`
 	// Host is the site of the service, whose icon the app shows.
-	Host      string    `json:"host,omitempty"`
-	Title     string    `json:"title"`
-	Connected bool      `json:"connected"`
-	Detail    string    `json:"detail,omitempty"`
-	Manage    string    `json:"manage,omitempty"`
-	Since     time.Time `json:"since,omitzero"`
+	Host string `json:"host,omitempty"`
+	// Suggestion names a key that is one click away, such as munito-login, while it is not connected.
+	Suggestion string `json:"suggestion,omitempty"`
+	// Repositories and Permissions are those of a GitHub App, for the editor of profiles.
+	Repositories []string          `json:"repositories,omitempty"`
+	Permissions  map[string]string `json:"permissions,omitempty"`
+	All          bool              `json:"all,omitempty"`
+	Title        string            `json:"title"`
+	Connected    bool              `json:"connected"`
+	Detail       string            `json:"detail,omitempty"`
+	Manage       string            `json:"manage,omitempty"`
+	Since        time.Time         `json:"since,omitzero"`
 }
 
 const flowLife = 15 * time.Minute
@@ -183,9 +230,19 @@ func NewConnector(home, configPath string) *Connector {
 			}
 			return "file:" + filepath.Join(home, "secrets", name)
 		},
-		Path: config.ConnectionsPath(configPath),
-		Now:  time.Now,
+		Path:       config.ConnectionsPath(configPath),
+		MunitoAuth: munitoAuthPath(),
+		Now:        time.Now,
 	}
+}
+
+func munitoAuthPath() string {
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if dir == "" {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, ".config")
+	}
+	return filepath.Join(dir, "munito", "auth.json")
 }
 
 // Start starts a flow, and gives the page that the person opens.
@@ -300,6 +357,7 @@ func (c *Connector) Connections() ([]ConnectionView, error) {
 			repositories = "all repositories"
 		}
 		github.Detail = g.Owner + " · " + repositories
+		github.Repositories, github.Permissions, github.All = g.Repositories, g.Permissions, g.All
 		github.Manage = c.GitHubWeb + "/apps/" + g.Slug + "/installations/new"
 	}
 	views := []ConnectionView{github}
@@ -325,6 +383,14 @@ func (c *Connector) Connections() ([]ConnectionView, error) {
 	sort.Strings(keys)
 	for _, name := range keys {
 		views = append(views, keyView(name, conns.Keys[name]))
+	}
+	// The key that munito login saved is one click away.
+	munito := config.KeyPresets["munito"]
+	if _, connected := conns.Keys[munito.Name]; !connected {
+		if saved, err := c.munitoLogin(); err == nil {
+			views = append(views, ConnectionView{Service: munito.Name, Kind: "key", Host: saved.Host, Title: munito.Title,
+				Detail: "the key of munito login", Suggestion: "munito-login"})
+		}
 	}
 	return views, nil
 }

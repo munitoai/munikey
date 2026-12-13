@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/munitoai/munikey/internal/config"
 )
 
 // control is the app's view of the daemon: HTTP over the control socket.
@@ -249,4 +251,30 @@ func TestTheAppStopsAServiceOnlyWhenNoGrantIsOpen(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("the service still answers")
+}
+
+func TestTheAppEditsProfilesThroughTheService(t *testing.T) {
+	r, c := serveRig(t)
+	var file ProfileFile
+	do(t, c, http.MethodGet, "/v1/profiles/edit", nil, &file)
+	if !file.Exists || len(file.Profiles) != 3 {
+		t.Fatalf("profiles %+v", file)
+	}
+	ops := file.Profiles[1]
+	ops.MaxGrant = "1h"
+	if code := do(t, c, http.MethodPut, "/v1/profiles/edit/ops", ops, &file); code != http.StatusOK {
+		t.Fatalf("an edit: %d", code)
+	}
+	if profiles, _ := r.d.Profiles(); profiles[1].MaxSeconds != 3600 {
+		t.Fatalf("after the edit: %+v", profiles[1])
+	}
+	if code := do(t, c, http.MethodPost, "/v1/profiles/edit", config.ProfileEdit{Name: "empty"}, nil); code != http.StatusBadRequest {
+		t.Fatalf("a profile that gives nothing: %d", code)
+	}
+	if code := do(t, c, http.MethodDelete, "/v1/profiles/edit/ops", nil, nil); code != http.StatusOK {
+		t.Fatalf("a delete: %d", code)
+	}
+	if profiles, _ := r.d.Profiles(); len(profiles) != 2 {
+		t.Fatalf("after the delete: %+v", profiles)
+	}
 }

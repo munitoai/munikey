@@ -23,6 +23,8 @@ final class BrokerModel {
     private(set) var profilesError: String?
     private(set) var audit: [AuditEvent] = []
     private(set) var connections: [ConnectionInfo] = []
+    /// The profiles in the form that the editor edits.
+    private(set) var profileEdits: [ProfileEdit] = []
     /// The service whose flow waits for the browser.
     private(set) var connecting: String?
     var connectError: String?
@@ -84,6 +86,8 @@ final class BrokerModel {
         case .connectionsChanged:
             await loadConnections()
             await loadProfiles()
+        case .profilesChanged:
+            await loadProfiles()
         case .approval(let approval):
             log.info("Got the question \(approval.id, privacy: .public)")
             if !approvals.contains(where: { $0.id == approval.id }) {
@@ -110,6 +114,7 @@ final class BrokerModel {
 
     func loadProfiles() async {
         guard !isPreview else { return }
+        profileEdits = (try? await client.profileFile().profiles) ?? []
         do {
             profiles = try await client.profiles()
             profilesError = nil
@@ -162,6 +167,37 @@ final class BrokerModel {
         await loadConnections()
         await loadProfiles()
         return true
+    }
+
+    /// Saves a profile, and returns a message when the service refused it.
+    func saveProfile(_ profile: ProfileEdit, original: String?) async -> String? {
+        do {
+            _ = try await client.saveProfile(profile, original: original)
+            await loadProfiles()
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func deleteProfile(_ name: String) async -> String? {
+        do {
+            try await client.deleteProfile(name)
+            await loadProfiles()
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// Opens the file of the profiles, which the service writes first when the profiles come from the connections.
+    func openProfilesFile() async {
+        do {
+            let path = try await client.profilesFilePath()
+            Files.open(URL(fileURLWithPath: path))
+        } catch {
+            lastError = error.localizedDescription
+        }
     }
 
     func disconnect(service: String) async {
@@ -244,5 +280,6 @@ final class BrokerModel {
         profiles = sample.profiles
         connections = sample.connections
         approvals = sample.approvals
+        profileEdits = sample.profileEdits
     }
 }

@@ -269,6 +269,8 @@ value = "{secret:FOO}"
 	remote := &sandboxes{t: t, root: filepath.Join(dir, "sb"), away: map[string]bool{}, cuts: map[string]context.CancelFunc{}}
 	approve := &answers{yes: true}
 	d := &Daemon{Home: home, ConfigPath: cfgFile, Remote: remote, Approver: approve, Audit: NewAudit(filepath.Join(home, "audit.jsonl"))}
+	d.Connector = NewConnector(home, cfgFile)
+	d.Connector.MunitoAuth = filepath.Join(dir, "no-munito-login")
 	t.Cleanup(func() { d.endAll("the test ended") })
 	return &rig{d: d, remote: remote, approve: approve, github: gh, linear: lin, tokens: tokens}
 }

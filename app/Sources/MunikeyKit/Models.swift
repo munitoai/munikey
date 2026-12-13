@@ -136,6 +136,12 @@ public struct ConnectionInfo: Codable, Sendable, Hashable, Identifiable {
     public var url: String?
     /// The site of the service, whose icon the app shows.
     public var host: String?
+    /// A key that is one click away while it is not connected, such as munito-login.
+    public var suggestion: String?
+    /// The repositories and permissions of a GitHub App, for the editor of profiles.
+    public var repositories: [String]?
+    public var permissions: [String: String]?
+    public var all: Bool?
     public var title: String
     public var connected: Bool
     public var detail: String?
@@ -152,12 +158,15 @@ public struct KeyRequest: Codable, Sendable, Hashable {
     public var name: String?
     public var host: String?
     public var key: String
+    /// munito-login: the service reads the key that `munito login` saved.
+    public var from: String?
 
-    public init(preset: String? = nil, name: String? = nil, host: String? = nil, key: String) {
+    public init(preset: String? = nil, name: String? = nil, host: String? = nil, key: String = "", from: String? = nil) {
         self.preset = preset
         self.name = name
         self.host = host
         self.key = key
+        self.from = from
     }
 }
 
@@ -172,6 +181,63 @@ public struct ConnectFlow: Codable, Sendable, Hashable {
     public var error: String?
 
     public var isWaiting: Bool { status == "waiting" }
+}
+
+/// A profile as the app edits it. Custom names what the file sets beyond it, which the app keeps.
+public struct ProfileEdit: Codable, Sendable, Hashable, Identifiable {
+    public var name: String
+    public var maxGrant: String?
+    public var egress: Bool
+    public var github: GitHubEdit?
+    public var mcp: [String: MCPEdit]?
+    public var keys: [String]?
+    public var custom: [String]?
+
+    public var id: String { name }
+
+    public init(name: String, maxGrant: String? = nil, egress: Bool = true, github: GitHubEdit? = nil,
+                mcp: [String: MCPEdit]? = nil, keys: [String]? = nil) {
+        self.name = name
+        self.maxGrant = maxGrant
+        self.egress = egress
+        self.github = github
+        self.mcp = mcp
+        self.keys = keys
+    }
+}
+
+public struct GitHubEdit: Codable, Sendable, Hashable {
+    /// No repository gives each repository of the installation.
+    public var repositories: [String]?
+    public var permissions: [String: String]?
+    public var away: String
+
+    public init(repositories: [String]? = nil, permissions: [String: String]? = nil, away: String = "lease") {
+        self.repositories = repositories
+        self.permissions = permissions
+        self.away = away
+    }
+}
+
+public struct MCPEdit: Codable, Sendable, Hashable {
+    public var allowTools: [String]?
+    public var denyTools: [String]?
+    public var askTools: [String]?
+    public var away: String
+
+    public init(allowTools: [String]? = nil, denyTools: [String]? = nil, askTools: [String]? = nil, away: String = "tunnel") {
+        self.allowTools = allowTools
+        self.denyTools = denyTools
+        self.askTools = askTools
+        self.away = away
+    }
+}
+
+/// The profiles as the file has them, or as the connections make them when there is no file.
+public struct ProfileFile: Codable, Sendable, Hashable {
+    public var path: String
+    public var exists: Bool
+    public var profiles: [ProfileEdit]
 }
 
 public struct ConnectRequest: Codable, Sendable, Hashable {
@@ -194,6 +260,7 @@ public enum BrokerEvent: Sendable, Hashable {
     case approvalClosed(String)
     case grantsChanged
     case connectionsChanged
+    case profilesChanged
     case unknown(String)
 }
 

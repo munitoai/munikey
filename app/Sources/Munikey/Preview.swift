@@ -32,6 +32,10 @@ struct PreviewHost: View {
             ConnectionsSettings().frame(width: 660, height: 560)
         case "setup-empty":
             WelcomeView(installed: true)
+        case "profiles":
+            ProfilesSettings().frame(width: 660, height: 620)
+        case "editor":
+            ProfileEditor(original: model.profileEdits.first)
         case "welcome":
             WelcomeView(installed: false)
         case "setup":
@@ -49,12 +53,13 @@ struct PreviewData {
     let profiles: [Profile]
     let connections: [ConnectionInfo]
     let approvals: [Approval]
+    let profileEdits: [ProfileEdit]
 
     init() {
         let services = """
         [{"kind":"github","title":"GitHub","host":"github.com","detail":"munitoai/munikey, munitoai/monorepo","rights":["contents: write","pull requests: write"],"away":"lease"},
          {"kind":"mcp","name":"linear","title":"Linear","host":"mcp.linear.app","detail":"as you","rights":["read","write","no tools delete_*"],"away":"tunnel"},
-         {"kind":"secrets","title":"Secrets","detail":"OPENAI_API_KEY","weak":true},
+         {"kind":"key","name":"OPENAI_API_KEY","title":"OpenAI","host":"api.openai.com","detail":"OPENAI_API_KEY","weak":true},
          {"kind":"egress","title":"Egress","detail":"api.github.com, github.com, api.openai.com","rights":["adds the credential to each request to these hosts"]}]
         """
         let soon = Self.date(Date.now.addingTimeInterval(5 * 3600 + 42 * 60))
@@ -72,13 +77,16 @@ struct PreviewData {
         """)
         connections = Self.decode("""
         [{"service":"github","kind":"github","host":"github.com","title":"GitHub","connected":true,"detail":"munitoai · 12 repositories",
+          "repositories":["munitoai/munikey","munitoai/monorepo","munitoai/infra","munitoai/hq"],"permissions":{"contents":"write","pull_requests":"write","issues":"write","workflows":"write","actions":"read","metadata":"read"},
           "manage":"https://github.com/apps/munikey-munitoai/installations/new","since":"\(soon)"},
          {"service":"linear","kind":"mcp","url":"https://mcp.linear.app/mcp","host":"mcp.linear.app","title":"Linear","connected":true,
           "detail":"mcp.linear.app","since":"\(soon)"},
          {"service":"notion","kind":"mcp","url":"https://mcp.notion.com/mcp","host":"mcp.notion.com","title":"Notion","connected":true,
           "detail":"mcp.notion.com","since":"\(soon)"},
-         {"service":"OPENAI_API_KEY","kind":"key","host":"api.openai.com","title":"OpenAI","connected":true,"detail":"api.openai.com · OPENAI_API_KEY","since":"\(soon)"}]
+         {"service":"OPENAI_API_KEY","kind":"key","host":"api.openai.com","title":"OpenAI","connected":true,"detail":"api.openai.com · OPENAI_API_KEY","since":"\(soon)"},
+         {"service":"MUNITO_API_KEY","kind":"key","host":"api.munito.ai","title":"Munito","connected":false,"detail":"the key of munito login","suggestion":"munito-login"}]
         """)
+        profileEdits = Self.decode(#"[{"name":"dev","max_grant":"24h0m0s","egress":true,"github":{"repositories":["munitoai/munikey","munitoai/monorepo"],"permissions":{"contents":"write","pull_requests":"write"},"away":"lease"},"mcp":{"linear":{"deny_tools":["delete_*"],"away":"tunnel"}},"keys":["OPENAI_API_KEY"]}]"#)
         approvals = Self.decode("""
         [{"id":"q1","kind":"grant","profile":"dev","target":"sbx-api","seconds":28800,"services":\(services),
           "message":"","expires":"\(question)"},

@@ -50,7 +50,7 @@ struct GeneralSettings: View {
             }
             Section("Files") {
                 LabeledContent("Profiles") {
-                    PathActions(url: Files.configURL) { try? Files.openConfig() }
+                    PathActions(url: Files.configURL) { Task { await model.openProfilesFile() } }
                 }
                 LabeledContent("Activity Log") {
                     PathActions(url: Files.auditURL, open: nil)
@@ -248,11 +248,20 @@ struct ConnectionRow: View {
     @ViewState private var askingOrganization = false
 
     var body: some View {
-        IconRow(title: connection.title, subtitle: connection.connected ? connection.detail : String(localized: "Not connected")) {
+        IconRow(title: connection.title,
+                subtitle: connection.connected || connection.suggestion != nil ? connection.detail : String(localized: "Not connected")) {
             ServiceIcon(kind: connection.kind, name: connection.service, host: connection.host)
         } accessory: {
             if connection.connected {
-                actions
+                HStack(spacing: 10) {
+                    ConnectedMark(text: connection.kind == "key" ? String(localized: "Saved") : String(localized: "Connected"))
+                    actions
+                }
+            } else if let suggestion = connection.suggestion {
+                Button("Add") {
+                    Task { _ = await model.addKey(KeyRequest(preset: "munito", from: suggestion)) }
+                }
+                .buttonStyle(.glass)
             } else {
                 ConnectButton(service: connection.service) {
                     if connection.kind == "github" {
@@ -309,6 +318,19 @@ struct ConnectionRow: View {
     }
 }
 
+/// The state of a connected account: a green check and a word, so it reads at a glance.
+struct ConnectedMark: View {
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: "checkmark.circle.fill")
+            .labelStyle(.titleAndIcon)
+            .font(.callout.weight(.medium))
+            .foregroundStyle(.green)
+            .symbolRenderingMode(.hierarchical)
+    }
+}
+
 /// Connects a remote MCP server from its address.
 private struct AddServerSheet: View {
     @Environment(BrokerModel.self) private var model
@@ -340,15 +362,26 @@ private struct AddServerSheet: View {
 }
 
 /// Keeps an API key in the Keychain, with the host whose requests get it.
-private struct AddKeySheet: View {
+struct AddKeySheet: View {
     @Environment(BrokerModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @ViewState private var preset = "openai"
+    @ViewState private var preset: String
+    /// Hears the name of the variable of the key that the sheet added.
+    var onAdd: (String) -> Void = { _ in }
+
+    init(preset: String = "openai", onAdd: @escaping (String) -> Void = { _ in }) {
+        _preset = ViewState(wrappedValue: preset)
+        self.onAdd = onAdd
+    }
     @ViewState private var name = ""
     @ViewState private var host = ""
     @ViewState private var key = ""
 
-    private static let presets = [("openai", "OpenAI"), ("anthropic", "Anthropic"), ("gemini", "Gemini"), ("munito", "Munito"), ("", "Other")]
+    static let presets = [("munito", "Munito"), ("openai", "OpenAI"), ("anthropic", "Anthropic"), ("gemini", "Gemini"), ("", "Other")]
+    /// The variable and the host of each preset, as the service knows them.
+    static let presetKeys = ["munito": ("MUNITO_API_KEY", "api.munito.ai"), "openai": ("OPENAI_API_KEY", "api.openai.com"),
+                             "anthropic": ("ANTHROPIC_API_KEY", "api.anthropic.com"),
+                             "gemini": ("GEMINI_API_KEY", "generativelanguage.googleapis.com")]
 
     var body: some View {
         SheetLayout(title: String(localized: "Add an API Key"),
@@ -373,7 +406,10 @@ private struct AddKeySheet: View {
             Button("Add") {
                 let request = preset.isEmpty ? KeyRequest(name: name, host: host, key: key) : KeyRequest(preset: preset, key: key)
                 Task {
-                    if await model.addKey(request) { dismiss() }
+                    if await model.addKey(request) {
+                        onAdd(preset.isEmpty ? name : (Self.presetKeys[preset]?.0 ?? name))
+                        dismiss()
+                    }
                 }
             }
             .buttonStyle(.glassProminent)
@@ -406,54 +442,6 @@ struct SheetLayout<Content: View, Actions: View>: View {
         }
         .padding(24)
         .frame(width: 440)
-    }
-}
-
-private struct ProfilesSettings: View {
-    @Environment(BrokerModel.self) private var model
-
-    var body: some View {
-        VStack(spacing: 0) {
-            if let error = model.profilesError {
-                ContentUnavailableView {
-                    Label("The Profiles Have a Problem", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(error).textSelection(.enabled)
-                }
-            } else if model.profiles.isEmpty {
-                ContentUnavailableView("No Profiles", systemImage: "person.badge.key",
-                                       description: Text("Connect GitHub or an MCP server, and Munikey makes a profile for them."))
-            } else {
-                List {
-                    ForEach(model.profiles) { profile in
-                        Section {
-                            ForEach(profile.services, id: \.self) { ServiceRow(service: $0).padding(.vertical, 2) }
-                        } header: {
-                            HStack {
-                                Text(profile.name).font(.headline)
-                                Spacer()
-                                Text("Grants of up to \(Format.length(seconds: profile.maxSeconds))")
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-                .listStyle(.inset(alternatesRowBackgrounds: false))
-            }
-            Divider()
-            HStack {
-                Text("Munikey reads the file again for each grant.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("Reload") { Task { await model.loadProfiles() } }
-                    .buttonStyle(.glass)
-                Button("Edit Profiles…") { try? Files.openConfig() }
-                    .buttonStyle(.glass)
-            }
-            .padding(12)
-        }
-        .task { await model.loadProfiles() }
     }
 }
 

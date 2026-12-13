@@ -30,7 +30,7 @@ struct StartGrantView: View {
                 } description: {
                     Text(error)
                 } actions: {
-                    Button("Edit Profiles…") { try? Files.openConfig() }
+                    Button("Open the File") { Task { await model.openProfilesFile() } }
                         .buttonStyle(.glass)
                 }
             } else if model.profiles.isEmpty {

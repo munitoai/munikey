@@ -45,6 +45,7 @@ type Daemon struct {
 	mu     sync.Mutex
 	grants map[string]*grant
 	quit   context.CancelFunc
+	editMu sync.Mutex
 }
 
 func (d *Daemon) init() {
@@ -247,6 +248,48 @@ func (d *Daemon) controlHandler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, view)
 	})
+	mux.HandleFunc("GET /v1/profiles/edit", func(w http.ResponseWriter, r *http.Request) {
+		cfg, exists, err := config.LoadRaw(d.ConfigPath)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, ProfileFile{Path: d.ConfigPath, Exists: exists, Profiles: cfg.Edits()})
+	})
+	mux.HandleFunc("POST /v1/profiles/edit", func(w http.ResponseWriter, r *http.Request) {
+		var e config.ProfileEdit
+		if readJSON(w, r, &e) {
+			d.editProfiles(w, func(cfg *config.Config) error { return cfg.Apply("", e) })
+		}
+	})
+	mux.HandleFunc("PUT /v1/profiles/edit/{name}", func(w http.ResponseWriter, r *http.Request) {
+		var e config.ProfileEdit
+		if readJSON(w, r, &e) {
+			d.editProfiles(w, func(cfg *config.Config) error { return cfg.Apply(r.PathValue("name"), e) })
+		}
+	})
+	mux.HandleFunc("DELETE /v1/profiles/edit/{name}", func(w http.ResponseWriter, r *http.Request) {
+		d.editProfiles(w, func(cfg *config.Config) error {
+			if _, ok := cfg.Profiles[r.PathValue("name")]; !ok {
+				return refusal(fmt.Sprintf("no profile %q", r.PathValue("name")))
+			}
+			delete(cfg.Profiles, r.PathValue("name"))
+			return nil
+		})
+	})
+	// The app opens the file of the profiles. With no file, Munikey writes the profiles that apply now, so the file
+	// shows them.
+	mux.HandleFunc("POST /v1/profiles/file", func(w http.ResponseWriter, r *http.Request) {
+		cfg, exists, err := config.LoadRaw(d.ConfigPath)
+		if err == nil && !exists {
+			err = cfg.Save(d.ConfigPath)
+		}
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"path": d.ConfigPath})
+	})
 	mux.HandleFunc("POST /v1/keys", func(w http.ResponseWriter, r *http.Request) {
 		var req KeyRequest
 		if !readJSON(w, r, &req) {
@@ -294,6 +337,32 @@ func (d *Daemon) controlHandler() http.Handler {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	return mux
+}
+
+// ProfileFile is what the app edits: the profiles as the file has them, or as the connections make them.
+type ProfileFile struct {
+	Path     string               `json:"path"`
+	Exists   bool                 `json:"exists"`
+	Profiles []config.ProfileEdit `json:"profiles"`
+}
+
+// editProfiles changes the file of the profiles, one change at a time, and tells the app.
+func (d *Daemon) editProfiles(w http.ResponseWriter, change func(*config.Config) error) {
+	d.editMu.Lock()
+	defer d.editMu.Unlock()
+	cfg, _, err := config.LoadRaw(d.ConfigPath)
+	if err == nil {
+		err = change(cfg)
+	}
+	if err == nil {
+		err = cfg.Save(d.ConfigPath)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	d.Hub.Publish(HubEvent{Type: EventProfiles})
+	writeJSON(w, http.StatusOK, ProfileFile{Path: d.ConfigPath, Exists: true, Profiles: cfg.Edits()})
 }
 
 // Start asks the person once, then starts the grant, and attaches it when it names one sandbox.
