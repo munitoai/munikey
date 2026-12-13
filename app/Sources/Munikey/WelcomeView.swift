@@ -25,6 +25,12 @@ struct WelcomeView: View {
             }
         }
         .frame(width: 600)
+        // Once Munikey is installed, a closed welcome window counts as done, so it does not come back at each login.
+        .onDisappear {
+            if installed, !model.isPreview {
+                UserDefaults.standard.set(true, forKey: Installer.welcomedKey)
+            }
+        }
         .task {
             guard installed, !model.isPreview else { return }
             await finishInstall()
