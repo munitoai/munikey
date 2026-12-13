@@ -187,6 +187,8 @@ public struct ConnectFlow: Codable, Sendable, Hashable {
 public struct ProfileEdit: Codable, Sendable, Hashable, Identifiable {
     public var name: String
     public var maxGrant: String?
+    /// What the sandbox keeps while this Mac sleeps: "lease", each credential until it ends, or "tunnel", nothing.
+    public var away: String
     public var egress: Bool
     public var github: GitHubEdit?
     public var mcp: [String: MCPEdit]?
@@ -195,10 +197,11 @@ public struct ProfileEdit: Codable, Sendable, Hashable, Identifiable {
 
     public var id: String { name }
 
-    public init(name: String, maxGrant: String? = nil, egress: Bool = true, github: GitHubEdit? = nil,
+    public init(name: String, maxGrant: String? = nil, away: String = "lease", egress: Bool = true, github: GitHubEdit? = nil,
                 mcp: [String: MCPEdit]? = nil, keys: [String]? = nil) {
         self.name = name
         self.maxGrant = maxGrant
+        self.away = away
         self.egress = egress
         self.github = github
         self.mcp = mcp
@@ -210,12 +213,10 @@ public struct GitHubEdit: Codable, Sendable, Hashable {
     /// No repository gives each repository of the installation.
     public var repositories: [String]?
     public var permissions: [String: String]?
-    public var away: String
 
-    public init(repositories: [String]? = nil, permissions: [String: String]? = nil, away: String = "lease") {
+    public init(repositories: [String]? = nil, permissions: [String: String]? = nil) {
         self.repositories = repositories
         self.permissions = permissions
-        self.away = away
     }
 }
 
@@ -223,13 +224,11 @@ public struct MCPEdit: Codable, Sendable, Hashable {
     public var allowTools: [String]?
     public var denyTools: [String]?
     public var askTools: [String]?
-    public var away: String
 
-    public init(allowTools: [String]? = nil, denyTools: [String]? = nil, askTools: [String]? = nil, away: String = "tunnel") {
+    public init(allowTools: [String]? = nil, denyTools: [String]? = nil, askTools: [String]? = nil) {
         self.allowTools = allowTools
         self.denyTools = denyTools
         self.askTools = askTools
-        self.away = away
     }
 }
 

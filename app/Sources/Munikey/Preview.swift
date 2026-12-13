@@ -62,8 +62,8 @@ struct PreviewData {
     init() {
         let services = """
         [{"kind":"github","title":"GitHub","host":"github.com","detail":"munitoai/munikey, munitoai/monorepo","rights":["contents: write","pull requests: write"],"away":"lease"},
-         {"kind":"mcp","name":"linear","title":"Linear","host":"mcp.linear.app","detail":"as you","rights":["read","write","no tools delete_*"],"away":"tunnel"},
-         {"kind":"key","name":"OPENAI_API_KEY","title":"OpenAI","host":"api.openai.com","detail":"OPENAI_API_KEY","weak":true},
+         {"kind":"mcp","name":"linear","title":"Linear","host":"mcp.linear.app","detail":"as you","rights":["read","write","no tools delete_*"],"away":"lease"},
+         {"kind":"key","name":"OPENAI_API_KEY","title":"OpenAI","host":"api.openai.com","detail":"OPENAI_API_KEY","away":"lease","weak":true},
          {"kind":"egress","title":"Egress","detail":"api.github.com, github.com, api.openai.com","rights":["adds the credential to each request to these hosts"]}]
         """
         let soon = Self.date(Date.now.addingTimeInterval(5 * 3600 + 42 * 60))
@@ -90,7 +90,7 @@ struct PreviewData {
          {"service":"OPENAI_API_KEY","kind":"key","host":"api.openai.com","title":"OpenAI","connected":true,"detail":"api.openai.com · OPENAI_API_KEY","since":"\(soon)"},
          {"service":"MUNITO_API_KEY","kind":"key","host":"api.munito.ai","title":"Munito","connected":false,"detail":"the key of munito login","suggestion":"munito-login"}]
         """)
-        profileEdits = Self.decode(#"[{"name":"dev","max_grant":"24h0m0s","egress":true,"github":{"repositories":["munitoai/munikey","munitoai/monorepo"],"permissions":{"contents":"write","pull_requests":"write"},"away":"lease"},"mcp":{"linear":{"deny_tools":["delete_*"],"away":"tunnel"}},"keys":["OPENAI_API_KEY"]}]"#)
+        profileEdits = Self.decode(#"[{"name":"dev","max_grant":"24h0m0s","away":"lease","egress":true,"github":{"repositories":["munitoai/munikey","munitoai/monorepo"],"permissions":{"contents":"write","pull_requests":"write"}},"mcp":{"linear":{"deny_tools":["delete_*"]}},"keys":["OPENAI_API_KEY"]}]"#)
         approvals = Self.decode("""
         [{"id":"q1","kind":"grant","profile":"dev","target":"sbx-api","seconds":28800,"services":\(services),
           "message":"","expires":"\(question)"},

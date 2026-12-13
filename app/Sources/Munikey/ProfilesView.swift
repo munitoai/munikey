@@ -94,7 +94,7 @@ struct ProfileEditor: View {
     @ViewState private var allRepositories = true
     @ViewState private var repositories: Set<String> = []
     @ViewState private var permissions: [String: String] = [:]
-    @ViewState private var githubLease = true
+    @ViewState private var lease = true
     @ViewState private var servers: [String: MCPEdit] = [:]
     @ViewState private var keys: Set<String> = []
     @ViewState private var egress = true
@@ -119,6 +119,18 @@ struct ProfileEditor: View {
                     Picker("Longest Grant", selection: $maxSeconds) {
                         ForEach(Self.lengths, id: \.self) { Text(Format.length(seconds: $0)).tag($0) }
                     }
+                }
+                Section {
+                    Picker("While Your Mac Sleeps", selection: $lease) {
+                        Text("Keep Working").tag(true)
+                        Text("Stop").tag(false)
+                    }
+                } footer: {
+                    Text(lease
+                         ? "The sandbox keeps each credential in memory until it ends: a GitHub token for up to an hour, an MCP sign-in until its token ends, and an API key until the grant ends."
+                         : "Each credential stays on this Mac. Agents stop while it sleeps, and a revoke ends each credential at once.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
                 if let app {
                     githubSection(app)
@@ -225,10 +237,6 @@ struct ProfileEditor: View {
                         }
                     }
                 }
-                Picker("While Your Mac Sleeps", selection: $githubLease) {
-                    Text("Stop").tag(false)
-                    Text("Keep Working for an Hour").tag(true)
-                }
             }
         }
     }
@@ -271,12 +279,6 @@ struct ProfileEditor: View {
             Toggle(server.title, isOn: included).labelsHidden()
         }
         if let edit = servers[server.service] {
-            Picker("While Your Mac Sleeps", selection: Binding(
-                get: { edit.away == "lease" },
-                set: { servers[server.service]?.away = $0 ? "lease" : "tunnel" })) {
-                Text("Stop").tag(false)
-                Text("Keep Working with a Lease").tag(true)
-            }
             TextField("Hide the Tools", text: patterns(server.service, \.denyTools), prompt: Text(verbatim: "delete_*"))
             TextField("Ask Before", text: patterns(server.service, \.askTools), prompt: Text(verbatim: "update_*"))
         }
@@ -362,8 +364,8 @@ struct ProfileEditor: View {
             allRepositories = (edit.repositories ?? []).isEmpty
             repositories = Set(edit.repositories ?? [])
             permissions = edit.permissions ?? defaultPermissions()
-            githubLease = edit.away != "tunnel"
         }
+        lease = original.away != "tunnel"
         servers = original.mcp ?? [:]
         keys = Set(original.keys ?? [])
         egress = original.egress
@@ -382,10 +384,10 @@ struct ProfileEditor: View {
         let edit = ProfileEdit(
             name: name.trimmingCharacters(in: .whitespaces).lowercased(),
             maxGrant: "\(maxSeconds)s",
+            away: lease ? "lease" : "tunnel",
             egress: egress || !keys.isEmpty,
             github: github ? GitHubEdit(repositories: allRepositories ? nil : repositories.sorted(),
-                                        permissions: permissions.isEmpty ? nil : permissions,
-                                        away: githubLease ? "lease" : "tunnel") : nil,
+                                        permissions: permissions.isEmpty ? nil : permissions) : nil,
             mcp: servers.isEmpty ? nil : servers,
             keys: keys.isEmpty ? nil : keys.sorted())
         failure = await model.saveProfile(edit, original: original?.name)

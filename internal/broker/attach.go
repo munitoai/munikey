@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -314,6 +315,10 @@ func grantFile(g *grant, a *attachment) wire.GrantFile {
 	for name := range g.profile.Secrets {
 		file.Services.Secrets = append(file.Services.Secrets, name)
 	}
+	if len(file.Services.Secrets) > 0 {
+		sort.Strings(file.Services.Secrets)
+		file.Services.SecretsAway = g.profile.Away
+	}
 	if g.profile.Egress {
 		egress := &wire.Egress{Env: g.profile.Placeholders()}
 		for _, rule := range g.profile.Rules() {
@@ -403,7 +408,8 @@ func (a *attachment) handler() http.Handler {
 			return
 		}
 		value, err := d.Services.Secret(r.Context(), g, req.Name)
-		answer(w, Event{Event: "secret", Service: "secrets", Detail: req.Name}, wire.SecretResponse{Value: value}, err)
+		lease := g.profile.Away == config.AwayLease
+		answer(w, Event{Event: "secret", Service: "secrets", Detail: req.Name}, wire.SecretResponse{Value: value, Lease: lease}, err)
 	})
 	for name, m := range g.profile.MCP {
 		tokens := d.Services.MCPTokens(g, name)

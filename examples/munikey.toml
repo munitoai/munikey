@@ -16,6 +16,10 @@
 [profiles.dev]
 # The longest grant that this profile allows. A grant without --for lasts 8 hours, or less.
 max_grant = "24h"
+# What the sandbox keeps while this machine sleeps. "tunnel", the default: nothing, and each service stops.
+# "lease": each credential, in the memory of the client daemon, until it ends: a GitHub token after one hour, an MCP
+# access token at its end, and a secret at the end of the grant. GitHub and each MCP server can set their own.
+away = "lease"
 # The egress proxy in the sandbox adds the credentials to the HTTPS requests of each new shell: GitHub, and the
 # hosts of the http rules below. The agent then needs no setup, and holds only placeholders.
 egress = true
@@ -25,8 +29,6 @@ egress = true
 [profiles.dev.github]
 repositories = ["acme/app", "acme/infra"]
 permissions = { contents = "write", pull_requests = "write" }
-# "tunnel": the sandbox asks for each token. "lease": the sandbox keeps its last token while this machine sleeps.
-away = "tunnel"
 # An app of another account instead: app_client_id, private_key and installation_id. A static token: token = "...".
 
 # MCP servers: the broker reaches each one for the agent, with the sign-in of munikey connect, which it keeps and
@@ -36,10 +38,12 @@ away = "tunnel"
 [profiles.dev.mcp.linear]
 deny_tools = ["delete_*"]
 ask_tools = ["update_project"]
-# "lease": while this machine sleeps, the sandbox uses the access token until it ends, and filters the tools itself.
-away = "lease"
+# In lease mode, the sandbox filters the tools itself while this machine sleeps. "tunnel" keeps the filter with
+# Munikey, and the server stops while this machine sleeps.
+away = "tunnel"
 
-# Static secrets reach one command at a time, through `munikey-client exec --secret NAME`. They are never a lease.
+# Static secrets reach one command at a time, through `munikey-client exec --secret NAME`. In lease mode, the client
+# daemon keeps them until the grant ends.
 [profiles.dev.secrets]
 OPENAI_API_KEY = "infisical:/agents/OPENAI_API_KEY"
 

@@ -87,13 +87,19 @@ func (c *Client) Token(ctx context.Context, service, repository string) (wire.To
 	return token, nil
 }
 
-// Secret returns one static secret. A secret is never a lease, so it needs the broker.
+// Secret returns one static secret.
 func (c *Client) Secret(ctx context.Context, name string) (string, error) {
+	answer, err := c.SecretLease(ctx, name)
+	return answer.Value, err
+}
+
+// SecretLease returns one static secret, and whether the profile lets the sandbox keep it while the broker is away.
+func (c *Client) SecretLease(ctx context.Context, name string) (wire.SecretResponse, error) {
 	var answer wire.SecretResponse
 	if err := c.post(ctx, "/v1/secret", wire.SecretRequest{Name: name}, &answer); err != nil {
-		return "", err
+		return wire.SecretResponse{}, err
 	}
-	return answer.Value, nil
+	return answer, nil
 }
 
 // Reachable says whether the broker answers now.

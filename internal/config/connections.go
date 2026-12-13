@@ -120,11 +120,12 @@ func (c *Connections) Empty() bool {
 var DefaultPermissions = map[string]string{"contents": "write", "pull_requests": "write", "issues": "write"}
 
 // defaultConfig is the configuration of a person who connected accounts and wrote no file: one profile "dev" with
-// each connected account. GitHub tokens are leases, so agents keep working for up to an hour while the Mac sleeps.
+// each connected account. Each credential is a lease, so agents keep working while the Mac sleeps: GitHub for up to an
+// hour, an MCP server until its token ends, and an API key until the grant ends.
 func defaultConfig(c *Connections) Config {
-	p := &Profile{}
+	p := &Profile{Away: AwayLease}
 	if c.GitHub != nil {
-		p.GitHub = &GitHub{Away: AwayLease}
+		p.GitHub = &GitHub{}
 		p.Egress = true
 	}
 	for name := range c.MCP {

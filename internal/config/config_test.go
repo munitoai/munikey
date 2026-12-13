@@ -283,8 +283,11 @@ func TestTheAppEditsAProfileAndKeepsWhatItDoesNotEdit(t *testing.T) {
 		t.Fatalf("no file: %+v %v %v", cfg, exists, err)
 	}
 	edit := cfg.Edits()[0]
-	edit.Name, edit.MaxGrant = "work", "4h"
-	edit.GitHub = &GitHubEdit{Repositories: []string{"acme/app"}, Permissions: map[string]string{"contents": "read"}, Away: AwayTunnel}
+	if edit.Away != AwayLease {
+		t.Fatalf("the profile dev keeps working while the Mac sleeps: %q", edit.Away)
+	}
+	edit.Name, edit.MaxGrant, edit.Away = "work", "4h", AwayTunnel
+	edit.GitHub = &GitHubEdit{Repositories: []string{"acme/app"}, Permissions: map[string]string{"contents": "read"}}
 	edit.MCP["linear"].DenyTools = []string{"delete_*"}
 	if err := cfg.Apply("dev", edit); err != nil {
 		t.Fatal(err)
@@ -298,7 +301,8 @@ func TestTheAppEditsAProfileAndKeepsWhatItDoesNotEdit(t *testing.T) {
 	}
 	p, err := loaded.Profile("work")
 	if err != nil || p.MaxGrant.Duration != 4*time.Hour || p.GitHub.Repositories[0] != "acme/app" || p.GitHub.Permissions["contents"] != "read" ||
-		p.MCP["linear"].DenyTools[0] != "delete_*" || p.Secrets["MUNITO_API_KEY"] == "" || !slices.Contains(p.EgressHosts(), "api.munito.ai") {
+		p.MCP["linear"].DenyTools[0] != "delete_*" || p.Secrets["MUNITO_API_KEY"] == "" || !slices.Contains(p.EgressHosts(), "api.munito.ai") ||
+		p.Away != AwayTunnel || p.GitHub.Away != AwayTunnel || p.MCP["linear"].Away != AwayTunnel {
 		t.Fatalf("after the edit: %+v %v", p, err)
 	}
 	if views := p.Services(); views[len(views)-2].Title != "Munito" || views[len(views)-2].Host != "api.munito.ai" {
@@ -349,5 +353,72 @@ func TestTheAppEditsAProfileAndKeepsWhatItDoesNotEdit(t *testing.T) {
 	}
 	if _, err := os.Stat(file); !os.IsNotExist(err) {
 		t.Fatalf("the file stayed: %v", err)
+	}
+}
+
+func TestTheProfileChoosesWhatTheSandboxKeepsWhileTheMacSleeps(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "munikey.toml")
+	conns := &Connections{
+		GitHub: &GitHubConnection{Owner: "acme", ClientID: "Iv1", PrivateKey: "keychain:munikey/k", InstallationID: 7, All: true,
+			Permissions: map[string]string{"contents": "write"}},
+		MCP: map[string]*MCPConnection{"linear": {ClientID: "dcr-1", Token: "keychain:munikey/mcp-linear", URL: LinearMCP,
+			Authorize: "https://mcp.linear.app/authorize", TokenURL: "https://mcp.linear.app/token", Resource: LinearMCP}},
+		Keys: map[string]*KeyConnection{"OPENAI_API_KEY": {Secret: "keychain:munikey/key-OPENAI_API_KEY", Host: "api.openai.com",
+			Header: "Authorization", Value: "Bearer {secret:OPENAI_API_KEY}"}},
+	}
+	if err := conns.Save(ConnectionsPath(file)); err != nil {
+		t.Fatal(err)
+	}
+
+	// With no file, each credential of the profile dev is a lease.
+	cfg, err := Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, _ := cfg.Profile("dev")
+	if dev.Away != AwayLease || dev.GitHub.Away != AwayLease || dev.MCP["linear"].Away != AwayLease {
+		t.Fatalf("the profile dev: %q %q %q", dev.Away, dev.GitHub.Away, dev.MCP["linear"].Away)
+	}
+	for _, view := range dev.Services() {
+		if view.Kind != "egress" && view.Away != AwayLease {
+			t.Errorf("%s is not a lease", view.Title)
+		}
+	}
+
+	// A service can choose its own mode, and a static GitHub token stays with Munikey.
+	_ = os.WriteFile(file, []byte(`
+[profiles.mixed]
+away = "lease"
+[profiles.mixed.github]
+token = "env:GITHUB_TOKEN"
+[profiles.mixed.mcp.linear]
+away = "tunnel"
+`), 0o600)
+	cfg, err = Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mixed, _ := cfg.Profile("mixed")
+	if mixed.Away != AwayLease || mixed.GitHub.Away != AwayTunnel || mixed.MCP["linear"].Away != AwayTunnel {
+		t.Fatalf("the profile mixed: %q %q %q", mixed.Away, mixed.GitHub.Away, mixed.MCP["linear"].Away)
+	}
+
+	// The app edits the mode of the whole profile. A mode of one service shows as a custom part, and stays.
+	raw, _, _ := LoadRaw(file)
+	edit := raw.Edits()[0]
+	if edit.Away != AwayLease || !slices.Contains(edit.Custom, "Linear in tunnel mode") {
+		t.Fatalf("edit %+v", edit)
+	}
+	edit.MaxGrant = "2h"
+	if err := raw.Apply("mixed", edit); err != nil {
+		t.Fatal(err)
+	}
+	if raw.Profiles["mixed"].MCP["linear"].Away != AwayTunnel {
+		t.Fatal("the edit dropped the mode of Linear")
+	}
+	edit.Away = "sometimes"
+	if err := raw.Apply("mixed", edit); err == nil {
+		t.Fatal("a mode that does not exist")
 	}
 }
