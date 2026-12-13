@@ -51,6 +51,8 @@ func (d *Daemon) localHandler(quit func()) http.Handler {
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) {
 		localJSON(w, http.StatusOK, d.status(r.Context()))
 	})
+	// The socket needs no password: only the sandbox user can open it.
+	mux.Handle("/v1/mcp/linear", d.mcpHandler("/v1/mcp/linear"))
 	mux.HandleFunc("POST /v1/quit", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		go quit()
@@ -199,28 +201,66 @@ func Start(dir string) (*Local, error) {
 	return nil, fmt.Errorf("the daemon did not start; see %s", filepath.Join(dir, "serve.log"))
 }
 
-// Env prints the shell commands that send the HTTPS requests of a shell through the proxy of the grant, and the
-// placeholder variables of the grant. It prints nothing when the grant has no egress or the proxy cannot run, so a
-// shell that reads it never loses its network.
+// Env prints the shell commands that set the variables of the grant: the proxy, the CA files and the placeholders.
+// It also removes the variables that it set for an earlier grant, and it names the attachment in MUNIKEY_ATTACH, so
+// env.sh runs it again only when the attachment changes. When the grant has no egress, or the proxy cannot run, it
+// sets no proxy, so a shell that reads it never loses its network.
 func Env(dir string, w io.Writer, start func() error) error {
+	vars, attach := envOf(dir, start)
+	names := make([]string, 0, len(vars))
+	for _, v := range vars {
+		if v[0] != "NO_PROXY" && v[0] != "no_proxy" {
+			names = append(names, v[0])
+		}
+	}
+	for _, old := range strings.Fields(os.Getenv("MUNIKEY_VARS")) {
+		if !slices.Contains(names, old) && ours(old, os.Getenv(old), dir) {
+			fmt.Fprintf(w, "unset %s\n", old)
+		}
+	}
+	for _, v := range vars {
+		fmt.Fprintf(w, "export %s=%s\n", v[0], shellQuote(v[1]))
+	}
+	switch {
+	case len(names) > 0:
+		fmt.Fprintf(w, "export MUNIKEY_VARS=%s\n", shellQuote(strings.Join(names, " ")))
+	case os.Getenv("MUNIKEY_VARS") != "":
+		fmt.Fprintln(w, "unset MUNIKEY_VARS")
+	}
+	switch {
+	case attach != "":
+		fmt.Fprintf(w, "export MUNIKEY_ATTACH=%s\n", shellQuote(attach))
+	case os.Getenv("MUNIKEY_ATTACH") != "":
+		fmt.Fprintln(w, "unset MUNIKEY_ATTACH")
+	}
+	return nil
+}
+
+// envOf gives the variables of the current grant, and its attachment. A grant whose proxy cannot run gives no
+// attachment, so the next shell tries again.
+func envOf(dir string, start func() error) ([][2]string, string) {
 	data, err := os.ReadFile(filepath.Join(dir, wire.GrantName))
 	if err != nil {
-		return nil
+		return nil, ""
 	}
 	var file wire.GrantFile
-	if json.Unmarshal(data, &file) != nil || file.Services.Egress == nil || !time.Now().Before(file.Expires) {
-		return nil
+	if json.Unmarshal(data, &file) != nil || !time.Now().Before(file.Expires) {
+		return nil, ""
+	}
+	egress := file.Services.Egress
+	if egress == nil {
+		return nil, file.Attach
 	}
 	if _, err := Connect(dir); err != nil && (start == nil || start() != nil) {
-		return nil
+		return nil, ""
 	}
 	bundle, ca := filepath.Join(dir, wire.BundleName), filepath.Join(dir, wire.CAName)
 	password, err := os.ReadFile(filepath.Join(dir, wire.PasswordName))
 	if err != nil {
-		return nil
+		return nil, ""
 	}
 	if _, err := os.Stat(bundle); err != nil {
-		return nil
+		return nil, ""
 	}
 	proxy := "http://munikey:" + strings.TrimSpace(string(password)) + "@" + wire.ProxyAddress
 	noProxy := mergeList(os.Getenv("NO_PROXY"), "localhost", "127.0.0.1", "::1")
@@ -229,18 +269,27 @@ func Env(dir string, w io.Writer, start func() error) error {
 		{"SSL_CERT_FILE", bundle}, {"REQUESTS_CA_BUNDLE", bundle}, {"CURL_CA_BUNDLE", bundle}, {"GIT_SSL_CAINFO", bundle},
 		{"NODE_EXTRA_CA_CERTS", ca}, {"NODE_USE_ENV_PROXY", "1"},
 	}
-	names := make([]string, 0, len(file.Services.Egress.Env))
-	for name := range file.Services.Egress.Env {
+	names := make([]string, 0, len(egress.Env))
+	for name := range egress.Env {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		vars = append(vars, [2]string{name, file.Services.Egress.Env[name]})
+		vars = append(vars, [2]string{name, egress.Env[name]})
 	}
-	for _, v := range vars {
-		fmt.Fprintf(w, "export %s=%s\n", v[0], shellQuote(v[1]))
+	return vars, file.Attach
+}
+
+// ours says whether a variable still holds what env set, so env may remove it. A value that the person set stays.
+func ours(name, value, dir string) bool {
+	switch {
+	case value == wire.Placeholder:
+		return true
+	case name == "NODE_USE_ENV_PROXY":
+		return value == "1"
+	default:
+		return strings.Contains(value, wire.ProxyAddress) || strings.HasPrefix(value, dir+string(filepath.Separator))
 	}
-	return nil
 }
 
 func mergeList(existing string, items ...string) string {

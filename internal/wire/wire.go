@@ -20,13 +20,18 @@ const (
 	ClientName = "munikey-client"
 	// LocalName is the socket of the client daemon, for the tools of the sandbox user.
 	LocalName = "local.sock"
-	// The files of the egress proxy: its CA, the CA bundle that the tools trust, and the password of the proxy.
-	CAName       = "ca.pem"
-	CAKeyName    = "ca-key.pem"
-	BundleName   = "ca-bundle.pem"
-	PasswordName = "proxy-password"
+	// The files of the egress proxy: its CA, and the CA bundle that the tools trust.
+	CAName     = "ca.pem"
+	CAKeyName  = "ca-key.pem"
+	BundleName = "ca-bundle.pem"
+	// PasswordName holds the password of the local endpoints, the proxy and MCP. Only the sandbox user reads it.
+	PasswordName = "password"
 	// EnvName is the script that each shell of the sandbox user reads. It runs munikey-client env.
 	EnvName = "env.sh"
+	// AttachName holds the ID of the current attachment, so a shell sees a new grant with no other program.
+	AttachName = "attach"
+	// Placeholder is the value of a variable whose real value the proxy puts into each request.
+	Placeholder = "munikey-placeholder"
 
 	// ClientHeader carries the version of the sandbox client on each request.
 	ClientHeader = "Munikey-Client"

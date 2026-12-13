@@ -380,28 +380,47 @@ func TestTheMCPEndpointHidesDeniedToolsThroughTheBrokerAndThroughALease(t *testi
 	}
 	c := r.client(t, "sbx-m")
 	address := serveDaemon(t, c.Dir, client.ServeOptions{}).MCP
-	list := func() string {
-		for range 50 {
-			resp, err := http.Post("http://"+address+"/linear", "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
-			if err == nil {
-				data, _ := io.ReadAll(resp.Body)
-				_ = resp.Body.Close()
-				return string(data)
-			}
-			time.Sleep(20 * time.Millisecond)
+	password, _ := os.ReadFile(filepath.Join(c.Dir, wire.PasswordName))
+	post := func(authorization string) (int, string) {
+		req, _ := http.NewRequest(http.MethodPost, "http://"+address+"/linear", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		req.Header.Set("Content-Type", "application/json")
+		if authorization != "" {
+			req.Header.Set("Authorization", authorization)
 		}
-		t.Fatal("the MCP endpoint never answered")
-		return ""
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(data)
 	}
-	if body := list(); !strings.Contains(body, "list_issues") || strings.Contains(body, "delete_issue") {
+	// Each user of the sandbox can reach the port, so the port asks for the password of the sandbox user.
+	if status, _ := post(""); status != http.StatusUnauthorized {
+		t.Fatalf("no password: %d", status)
+	}
+	if status, _ := post("Bearer wrong"); status != http.StatusUnauthorized {
+		t.Fatalf("a wrong password: %d", status)
+	}
+	if _, body := post("Bearer " + strings.TrimSpace(string(password))); !strings.Contains(body, "list_issues") || strings.Contains(body, "delete_issue") {
 		t.Fatalf("through the broker: %s", body)
 	}
 	r.remote.sleep("sbx-m")
 	for c.Reachable(ctx) {
 		time.Sleep(20 * time.Millisecond)
 	}
-	if body := list(); !strings.Contains(body, "list_issues") || strings.Contains(body, "delete_issue") {
-		t.Fatalf("through the lease: %s", body)
+	// An MCP client that starts a command needs no password: the bridge reaches the daemon through its socket.
+	local, err := client.Connect(c.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}` + "\n")
+	if err := client.MCPStdio(ctx, local, "linear", in, &out); err != nil {
+		t.Fatal(err)
+	}
+	if body := out.String(); !strings.Contains(body, "list_issues") || strings.Contains(body, "delete_issue") || strings.Count(body, "\n") != 1 {
+		t.Fatalf("through the lease and the bridge: %q", body)
 	}
 	r.linear.mu.Lock()
 	defer r.linear.mu.Unlock()

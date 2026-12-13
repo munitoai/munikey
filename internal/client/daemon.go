@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
@@ -358,7 +359,7 @@ func Serve(ctx context.Context, dir string, opts ServeOptions) error {
 	} else if !ok {
 		log.Printf("the sandbox has no bundle of system roots, so munikey-client env leaves the proxy off")
 	}
-	password, err := proxyPassword(dir)
+	password, err := localPassword(dir)
 	if err != nil {
 		return err
 	}
@@ -396,7 +397,7 @@ func Serve(ctx context.Context, dir string, opts ServeOptions) error {
 	}
 	servers := []*http.Server{
 		{Handler: d.localHandler(stop), ReadHeaderTimeout: 10 * time.Second},
-		{Handler: d.mcpHandler(), ReadHeaderTimeout: 10 * time.Second},
+		{Handler: bearer(password, d.mcpHandler("/linear")), ReadHeaderTimeout: 10 * time.Second},
 		{Handler: proxy, ReadHeaderTimeout: 30 * time.Second, ErrorLog: quiet},
 	}
 	for i, listener := range []net.Listener{localListener, mcpListener, proxyListener} {
@@ -446,8 +447,8 @@ func takeLock(ctx context.Context, dir string) (*os.File, error) {
 	return nil, errors.New("another daemon holds the sandbox and does not stop")
 }
 
-// proxyPassword reads the password of the proxy, and makes one when there is none.
-func proxyPassword(dir string) (string, error) {
+// localPassword reads the password of the local endpoints, and makes one when there is none.
+func localPassword(dir string) (string, error) {
 	path := filepath.Join(dir, wire.PasswordName)
 	if data, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(data))) >= 32 {
 		return strings.TrimSpace(string(data)), nil
@@ -460,12 +461,26 @@ func proxyPassword(dir string) (string, error) {
 	return password, writeFile(path, []byte(password+"\n"), 0o600)
 }
 
-// mcpHandler serves the MCP servers of the grant to the agents of this sandbox. While the broker answers, the broker
-// adds the token and applies the filter. While the broker is away, a lease, if the profile chose one, reaches the
-// server directly, and the daemon applies the filter itself.
-func (d *Daemon) mcpHandler() http.Handler {
+// bearer lets in only a request with the password, because each user of the sandbox can reach a TCP port.
+func bearer(password string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scheme, given, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+		if !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare([]byte(given), []byte(password)) != 1 {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="munikey"`)
+			http.Error(w, "munikey: the MCP endpoint needs the password in ~/.munikey/password, "+
+				"or use munikey-client mcp linear, which needs none", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// mcpHandler serves the MCP servers of the grant to the agents of this sandbox, at path. While the broker answers, the
+// broker adds the token and applies the filter. While the broker is away, a lease, if the profile chose one, reaches
+// the server directly, and the daemon applies the filter itself.
+func (d *Daemon) mcpHandler(path string) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/linear", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 		c, err := d.current()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)

@@ -113,15 +113,16 @@ func (a *attachment) serve() error {
 	return nil
 }
 
-// The first step in the sandbox: write the grant file, remove a stale socket, and say what the sandbox has. The client
-// 0.1 kept its leases in lease.json, so the step removes that file too.
+// The first step in the sandbox: write the grant file and the ID of the attachment, remove a stale socket, and say
+// what the sandbox has. The client 0.1 kept its leases in lease.json, so the step removes that file too.
 const prepareScript = `set -e
 umask 077
 D="$HOME/.munikey"
 mkdir -p "$D/bin"
 rm -f "$D/munikey.sock" "$D/lease.json"
-printf '%%s' '%s' | base64 -d > "$D/grant.json.tmp"
+printf '%%s' '%[1]s' | base64 -d > "$D/grant.json.tmp"
 mv "$D/grant.json.tmp" "$D/grant.json"
+printf '%%s\n' '%[2]s' > "$D/attach"
 C=""
 if [ -x "$D/bin/munikey-client" ]; then C="$D/bin/munikey-client"
 elif command -v munikey-client >/dev/null 2>&1; then C="$(command -v munikey-client)"; fi
@@ -137,7 +138,7 @@ func (a *attachment) prepare(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	script := fmt.Sprintf(prepareScript, base64.StdEncoding.EncodeToString(file))
+	script := fmt.Sprintf(prepareScript, base64.StdEncoding.EncodeToString(file), a.ID)
 	out, err := a.d.Remote.Run(ctx, a.Target, "sh -s", strings.NewReader(script))
 	if err != nil {
 		return fmt.Errorf("prepare the sandbox: %w", err)
@@ -171,22 +172,44 @@ func (a *attachment) prepare(ctx context.Context) error {
 	return nil
 }
 
-// hookScript makes each new shell of the sandbox user read munikey-client env. The line goes first in ~/.bashrc,
-// because a .bashrc often stops early in a shell that is not interactive, and an agent runs its commands in such a
-// shell. /etc/profile.d gets the line too when the user can write there. The hook stays after the grant ends: the
-// client then prints nothing.
+// envScript is ~/.munikey/env.sh. Each shell of the sandbox user reads it, and it runs munikey-client env only when
+// the attachment changes or the daemon left, so a shell pays one read of a small file. It makes each later bash read
+// it too, through BASH_ENV, and each prompt, so a shell or an agent that started before a grant gets the grant at its
+// next command.
+const envScript = `# Munikey: munikey-client env sets the variables of the egress proxy of the grant, and removes them after it.
+__munikey=""
+[ -r "$HOME/.munikey/attach" ] && read -r __munikey < "$HOME/.munikey/attach"
+if [ "$__munikey" != "${MUNIKEY_ATTACH:-}" ] || { [ -n "${MUNIKEY_VARS:-}" ] && [ ! -S "$HOME/.munikey/local.sock" ]; }; then
+  if [ -x CLIENT ]; then eval "$(CLIENT env 2>/dev/null)"; fi
+fi
+unset __munikey
+if [ -z "${BASH_ENV:-}" ]; then export BASH_ENV="$HOME/.munikey/env.sh"; fi
+case "$-" in *i*)
+  if [ -n "${BASH_VERSION:-}" ]; then
+    case "${PROMPT_COMMAND:-}" in *.munikey/env.sh*) ;; *) PROMPT_COMMAND=". \"\$HOME/.munikey/env.sh\"${PROMPT_COMMAND:+; $PROMPT_COMMAND}" ;; esac
+  elif [ -n "${ZSH_VERSION:-}" ]; then
+    eval '__munikey_precmd() { . "$HOME/.munikey/env.sh"; }; (( ${precmd_functions[(I)__munikey_precmd]} )) || precmd_functions+=(__munikey_precmd)'
+  fi ;;
+esac
+`
+
+// hookScript makes each shell of the sandbox user read env.sh. The line goes first in ~/.bashrc, because a .bashrc
+// often stops early in a shell that is not interactive, and an agent runs its commands in such a shell. It also goes
+// into ~/.profile, ~/.zshenv, which each zsh reads, and /etc/profile.d when the user can write there. The hook stays
+// after the grant ends: env.sh then removes the variables of the grant.
 func hookScript(client string) string {
-	env := fmt.Sprintf("# Munikey: the egress proxy of the current grant. munikey-client env prints nothing without one.\n"+
-		"if [ -x %[1]s ]; then eval \"$(%[1]s env 2>/dev/null)\"; fi\n", shellQuote(client))
+	env := strings.ReplaceAll(envScript, "CLIENT", shellQuote(client))
 	return fmt.Sprintf(`D="$HOME/.munikey"
 printf '%%s' '%[1]s' | base64 -d > "$D/%[2]s"
 LINE='[ -r "$HOME/.munikey/%[2]s" ] && . "$HOME/.munikey/%[2]s" # munikey'
 if [ -d /etc/profile.d ] && [ -w /etc/profile.d ]; then printf '%%s\n' "$LINE" > /etc/profile.d/munikey.sh; fi
-for F in "$HOME/.bashrc" "$HOME/.zshrc"; do
-  if [ "$F" = "$HOME/.zshrc" ] && [ ! -e "$F" ]; then continue; fi
-  if grep -q '# munikey$' "$F" 2>/dev/null; then continue; fi
-  { printf '%%s\n' "$LINE"; cat "$F" 2>/dev/null || true; } > "$D/rc.tmp" && cat "$D/rc.tmp" > "$F" && rm -f "$D/rc.tmp"
-done`, base64.StdEncoding.EncodeToString([]byte(env)), wire.EnvName)
+add() {
+  if grep -q '# munikey$' "$1" 2>/dev/null; then return 0; fi
+  { printf '%%s\n' "$LINE"; cat "$1" 2>/dev/null || true; } > "$D/rc.tmp" && cat "$D/rc.tmp" > "$1" && rm -f "$D/rc.tmp"
+}
+add "$HOME/.bashrc"
+if [ -e "$HOME/.profile" ]; then add "$HOME/.profile"; fi
+if command -v zsh >/dev/null 2>&1 || [ -e "$HOME/.zshenv" ]; then add "$HOME/.zshenv"; fi`, base64.StdEncoding.EncodeToString([]byte(env)), wire.EnvName)
 }
 
 // upload copies the sandbox client into a sandbox that has none.
@@ -259,7 +282,7 @@ func (a *attachment) stop(clean bool) {
 	if clean {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		_, _ = a.d.Remote.Run(ctx, a.Target, `D="$HOME/.munikey"; rm -f "$D/grant.json" "$D/lease.json" "$D/munikey.sock"`, nil)
+		_, _ = a.d.Remote.Run(ctx, a.Target, `D="$HOME/.munikey"; rm -f "$D/grant.json" "$D/attach" "$D/lease.json" "$D/munikey.sock"`, nil)
 	}
 }
 

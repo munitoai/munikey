@@ -30,7 +30,8 @@ your machine                                                 a remote sandbox
   installation token with only the repositories and permissions of the profile. GitHub ends it after one hour.
 - **Linear goes through MCP.** Munikey keeps a Linear OAuth sign-in, refreshes it, and reaches Linear's MCP server
   for the agent. It hides and refuses the tools that the profile denies, and it asks you about the tools that need a
-  prompt.
+  prompt. An agent starts `munikey-client mcp linear` as a stdio server, or reaches `http://127.0.0.1:8719/linear`
+  with the password in `~/.munikey/password`.
 - **Static secrets reach one command at a time**, through `munikey-client exec`, or one request at a time, through
   the egress proxy. Munikey marks them as weaker, because a copy keeps all its rights until you change it.
 - **The egress proxy adds credentials to requests**, so an agent needs no setup and holds no credential. It runs in
@@ -80,11 +81,19 @@ no setup and no credential in their environment.
   value = "Bearer {secret:OPENAI_API_KEY}"
   ```
 
-When Munikey attaches a grant with egress, it puts one line first in `~/.bashrc`, and in `~/.zshrc` and
-`/etc/profile.d` when they exist and the user can write there. The line runs `munikey-client env`, which sets
-`HTTPS_PROXY`, the CA variables of curl, git, Python and Node, and the placeholders. With no grant with egress, it
-prints nothing. Munikey does not change the trust store of the system: only a process with these variables trusts
-the CA. A shell or an agent that started before the grant does not have them, so start a new one.
+When Munikey attaches a grant with egress, it puts one line first in `~/.bashrc`, and in `~/.profile`,
+`~/.zshenv` and `/etc/profile.d` when it can. The line reads `~/.munikey/env.sh`, which runs `munikey-client env`
+when the attachment changes. That sets `HTTPS_PROXY`, the CA variables of curl, git, Python and Node, and the
+placeholders, and it removes them after the grant ends. Munikey does not change the trust store of the system: only
+a process with these variables trusts the CA.
+
+The hook also sets `BASH_ENV`, and it runs before each prompt of bash and zsh, as direnv does. So a process that
+started after the first grant in the sandbox follows each later grant:
+
+- An agent, or a script in bash or zsh, gets a new grant at its next command, and loses an ended one there.
+- An interactive shell gets the change at its next prompt. A command that you type at an older prompt still has the
+  old variables, so press Enter once.
+- A process that started before the first grant keeps the environment that it had. Start it again once.
 
 Linear has no rule. A rule would go around the filter of its MCP tools, so Linear stays on the MCP endpoint.
 
@@ -163,7 +172,7 @@ git push                                                    # the credential hel
 gh pr list                                                  # with egress: the proxy adds the token
 munikey-client exec --github-env GH_TOKEN -- gh pr list     # without egress
 munikey-client exec --secret OPENAI_API_KEY -- python eval.py
-claude mcp add --transport http linear http://127.0.0.1:8719/linear
+claude mcp add linear -- ~/.munikey/bin/munikey-client mcp linear   # stdio, no password
 munikey-client status
 ```
 

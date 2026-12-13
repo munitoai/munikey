@@ -24,6 +24,7 @@ Usage:
   munikey-client serve [--mcp 127.0.0.1:8719] [--proxy 127.0.0.1:8720]
                                             the daemon: leases, MCP and the egress proxy
   munikey-client env                        the shell variables of the egress proxy, for eval
+  munikey-client mcp linear                 the Linear MCP server of the grant, over stdio
   munikey-client git get|store|erase        a credential helper of git, for github.com
   munikey-client token github|linear [--repo OWNER/NAME]
   munikey-client exec [--github-env GH_TOKEN] [--linear-env NAME] [--secret NAME|ENV=NAME]... -- COMMAND...
@@ -53,6 +54,8 @@ func main() {
 		err = execCommand(ctx, dir, os.Args[2:])
 	case "serve":
 		err = serve(ctx, dir, os.Args[2:])
+	case "mcp":
+		err = mcpStdio(ctx, dir, os.Args[2:])
 	case "env":
 		err = client.Env(dir, os.Stdout, func() error { _, err := client.Start(dir); return err })
 	case "status":
@@ -138,6 +141,19 @@ func credentials(dir string) (client.Credentials, error) {
 		return local, nil
 	}
 	return c, nil
+}
+
+func mcpStdio(ctx context.Context, dir string, args []string) error {
+	if len(args) != 1 || args[0] != "linear" {
+		return errors.New("mcp needs the name of a server: linear")
+	}
+	local, err := client.Connect(dir)
+	if err != nil {
+		if local, err = client.Start(dir); err != nil {
+			return err
+		}
+	}
+	return client.MCPStdio(ctx, local, args[0], os.Stdin, os.Stdout)
 }
 
 func serve(ctx context.Context, dir string, args []string) error {
