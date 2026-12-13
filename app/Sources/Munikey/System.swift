@@ -73,12 +73,6 @@ enum Authenticator {
         return context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) && context.biometryType == .touchID
     }
 
-    static var approveTitle: String {
-        hasTouchID ? String(localized: "Approve with Touch ID") : String(localized: "Approve…")
-    }
-
-    static var approveSymbol: String { hasTouchID ? "touchid" : "lock" }
-
     /// The reason completes the system's sentence: "Munikey is trying to …".
     @MainActor
     static func confirm(reason: String) async -> Bool {

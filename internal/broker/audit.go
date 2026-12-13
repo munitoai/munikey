@@ -35,6 +35,7 @@ func (a *Audit) Record(e Event) {
 	if e.Time.IsZero() {
 		e.Time = time.Now().UTC()
 	}
+	e.Target, e.Detail = Redact(e.Target), Redact(e.Detail)
 	line, err := json.Marshal(e)
 	if err != nil {
 		return

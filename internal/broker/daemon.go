@@ -428,7 +428,7 @@ func StartQuestion(p *config.Profile, target string, length time.Duration) strin
 		return fmt.Sprintf("Give the profile %q to ALL sandboxes for %s?\n\nEach sandbox that you attach gets these rights "+
 			"with no prompt:\n%s", p.Name, Short(length), p.Summary())
 	}
-	return fmt.Sprintf("Give the profile %q to %s for %s?\n\n%s", p.Name, target, Short(length), p.Summary())
+	return fmt.Sprintf("Give the profile %q to %s for %s?\n\n%s", p.Name, Redact(target), Short(length), p.Summary())
 }
 
 // Short writes a length as a person reads it: "8h", "1h30m" or "45s", not "8h0m0s".
@@ -483,23 +483,30 @@ func (d *Daemon) Revoke(id string) error {
 }
 
 // Detach ends the attachments on one sandbox, and the grants that named only that sandbox.
+//
+// The target matches by its redacted name too, so sbx_<id> from "munikey grant list" detaches the sandbox, and so
+// does a newer SSH credential of the same sandbox.
 func (d *Daemon) Detach(target string) int {
+	type hit struct {
+		g      *grant
+		target string
+	}
 	d.mu.Lock()
-	var hits []*grant
+	var hits []hit
 	for _, g := range d.grants {
-		if g.attachment(target) != nil {
-			hits = append(hits, g)
+		if attached, ok := g.attachedAs(target); ok {
+			hits = append(hits, hit{g, attached})
 		}
 	}
 	d.mu.Unlock()
-	for _, g := range hits {
-		if g.Target == target {
-			d.end(g, "its sandbox detached")
+	for _, h := range hits {
+		if h.g.Target == h.target {
+			d.end(h.g, "its sandbox detached")
 			continue
 		}
-		if a := g.removeAttachment(target); a != nil {
+		if a := h.g.removeAttachment(h.target); a != nil {
 			a.stop(true)
-			d.Audit.Record(Event{Event: "detach", Grant: g.ID, Profile: g.Profile, Target: target})
+			d.Audit.Record(Event{Event: "detach", Grant: h.g.ID, Profile: h.g.Profile, Target: h.target})
 			d.Hub.Publish(HubEvent{Type: EventGrants})
 		}
 	}
@@ -682,6 +689,22 @@ func (g *grant) attachment(target string) *attachment {
 	return g.attachments[target]
 }
 
+// attachedAs finds the target of an attachment that has the same raw target or the same redacted name.
+func (g *grant) attachedAs(target string) (string, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if _, ok := g.attachments[target]; ok {
+		return target, true
+	}
+	name := Redact(target)
+	for attached := range g.attachments {
+		if Redact(attached) == name {
+			return attached, true
+		}
+	}
+	return "", false
+}
+
 func (g *grant) removeAttachment(target string) *attachment {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -724,10 +747,10 @@ func (g *grant) takeLeases() []issued {
 func (g *grant) view() GrantView {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	view := GrantView{ID: g.ID, Profile: g.Profile, Target: g.Target, Summary: g.profile.Summary(),
+	view := GrantView{ID: g.ID, Profile: g.Profile, Target: Redact(g.Target), Summary: g.profile.Summary(),
 		Created: g.Created, Expires: g.Expires, Attachments: []AttachmentView{}}
 	for target, a := range g.attachments {
-		view.Attachments = append(view.Attachments, AttachmentView{Target: target, Status: a.status()})
+		view.Attachments = append(view.Attachments, AttachmentView{Target: Redact(target), Status: Redact(a.status())})
 	}
 	sort.Slice(view.Attachments, func(i, j int) bool { return view.Attachments[i].Target < view.Attachments[j].Target })
 	return view
@@ -754,5 +777,5 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeError(w http.ResponseWriter, status int, err error) {
-	writeJSON(w, status, map[string]string{"error": err.Error()})
+	writeJSON(w, status, map[string]string{"error": Redact(err.Error())})
 }

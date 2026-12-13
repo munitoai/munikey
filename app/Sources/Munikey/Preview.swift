@@ -24,6 +24,10 @@ struct PreviewHost: View {
             if let approval = model.approvals.first { ApprovalView(approval: approval) }
         case "approval-all":
             if let approval = model.approvals.last { ApprovalView(approval: approval) }
+        case "approval-taken":
+            if let approval = model.approvals.first { ApprovalView(approval: approval, check: TouchIDCheck(state: .taken)) }
+        case "approval-locked":
+            if let approval = model.approvals.first { ApprovalView(approval: approval, check: TouchIDCheck(state: .lockedOut)) }
         case "start":
             StartGrantView()
         case "general":
