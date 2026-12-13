@@ -44,6 +44,11 @@ public struct ControlClient: Sendable {
         try await call("POST", "/v1/keys", body: try JSON.encoder.encode(request))
     }
 
+    /// Stops the service. It refuses while a grant is open.
+    public func quit() async throws {
+        let _: Empty = try await call("POST", "/v1/quit")
+    }
+
     public func disconnect(service: String) async throws {
         let _: Empty = try await call("DELETE", "/v1/connections/\(service)")
     }

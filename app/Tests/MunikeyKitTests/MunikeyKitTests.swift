@@ -209,3 +209,33 @@ final class TestServer: @unchecked Sendable {
         }
     }
 }
+
+@Suite struct CommandLinkTests {
+    @Test func theLinkGoesToTheFirstWritableFolderOfThePathAndFindsItselfAgain() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = root.appendingPathComponent("Munikey.app/Contents/Resources/bin")
+        let brew = root.appendingPathComponent("brew/bin").path
+        let local = root.appendingPathComponent("local/bin").path
+        for folder in [app.path, brew, local] {
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        }
+        let broker = app.appendingPathComponent("munikey")
+        FileManager.default.createFile(atPath: broker.path, contents: Data("#!/bin/sh\n".utf8))
+        let command = CommandLink(target: broker)
+
+        // A preferred folder that is not on the PATH does not count.
+        #expect(command.folder(path: [local], preferred: [brew, local]) == local)
+        #expect(command.existing(in: [brew, local]) == nil)
+        let link = try command.create(in: local)
+        #expect(command.existing(in: [brew, local]) == link)
+
+        // An older link of the same name moves to the new app; a file of another program stays.
+        try FileManager.default.removeItem(atPath: link)
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: "/Applications/Old.app/munikey")
+        try command.create(in: local)
+        #expect(command.existing(in: [local]) == link)
+        FileManager.default.createFile(atPath: brew + "/munikey", contents: Data("other".utf8))
+        #expect(throws: BrokerError.self) { try command.create(in: brew) }
+    }
+}

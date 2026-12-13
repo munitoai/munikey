@@ -44,6 +44,7 @@ type Daemon struct {
 
 	mu     sync.Mutex
 	grants map[string]*grant
+	quit   context.CancelFunc
 }
 
 func (d *Daemon) init() {
@@ -92,6 +93,11 @@ func (d *Daemon) Serve(ctx context.Context) error {
 	if err := os.Chmod(sock, 0o600); err != nil {
 		return err
 	}
+	ctx, quit := context.WithCancel(ctx)
+	defer quit()
+	d.mu.Lock()
+	d.quit = quit
+	d.mu.Unlock()
 	server := &http.Server{Handler: d.controlHandler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
@@ -213,6 +219,21 @@ func (d *Daemon) controlHandler() http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, view)
+	})
+	// The app stops a service of another program before it starts its own. Stopping ends each grant, so the service
+	// refuses while a grant is open, unless the request forces it.
+	mux.HandleFunc("POST /v1/quit", func(w http.ResponseWriter, r *http.Request) {
+		if open := len(d.List()); open > 0 && r.URL.Query().Get("force") != "1" {
+			writeError(w, http.StatusConflict, fmt.Errorf("%d grants are open", open))
+			return
+		}
+		d.mu.Lock()
+		quit := d.quit
+		d.mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+		if quit != nil {
+			go quit()
+		}
 	})
 	mux.HandleFunc("POST /v1/connect", func(w http.ResponseWriter, r *http.Request) {
 		var req ConnectRequest
@@ -424,10 +445,15 @@ type StatusView struct {
 	ConfigError string `json:"config_error,omitempty"`
 	// App says that an app answers the approval questions now.
 	App bool `json:"app"`
+	// Executable is the program of the service, so an app that carries another one can start its own.
+	Executable string `json:"executable,omitempty"`
 }
 
 func (d *Daemon) Status() StatusView {
 	view := StatusView{Version: d.Version, Home: d.Home, ConfigPath: d.ConfigPath, App: d.Hub != nil && d.Hub.Listening()}
+	if exe, err := executable(); err == nil {
+		view.Executable = exe
+	}
 	if _, err := config.Load(d.ConfigPath); err != nil && !errors.Is(err, config.ErrNoProfiles) {
 		view.ConfigError = err.Error()
 	}

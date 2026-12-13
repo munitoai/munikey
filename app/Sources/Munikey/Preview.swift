@@ -1,0 +1,102 @@
+import Foundation
+import MunikeyKit
+import SwiftUI
+
+/// The preview of the design: MUNIKEY_PREVIEW names one surface, which opens in a window with sample data.
+enum Preview {
+    static let kind = ProcessInfo.processInfo.environment["MUNIKEY_PREVIEW"]
+}
+
+struct PreviewHost: View {
+    @Environment(BrokerModel.self) private var model
+
+    var body: some View {
+        // An app that starts in the background stays inactive, so the preview draws its controls as active.
+        surface.environment(\.controlActiveState, .key)
+    }
+
+    @ViewBuilder
+    private var surface: some View {
+        switch Preview.kind {
+        case "menu":
+            MenuContent()
+        case "approval":
+            if let approval = model.approvals.first { ApprovalView(approval: approval) }
+        case "approval-all":
+            if let approval = model.approvals.last { ApprovalView(approval: approval) }
+        case "start":
+            StartGrantView()
+        case "general":
+            GeneralSettings().frame(width: 660, height: 520)
+        case "connections":
+            ConnectionsSettings().frame(width: 660, height: 560)
+        case "setup-empty":
+            WelcomeView(installed: true)
+        case "welcome":
+            WelcomeView(installed: false)
+        case "setup":
+            WelcomeView(installed: true)
+        default:
+            SettingsView()
+        }
+    }
+}
+
+/// Sample data in the form that the service sends, so the preview decodes it as the app does.
+struct PreviewData {
+    let status: BrokerStatus
+    let grants: [Grant]
+    let profiles: [Profile]
+    let connections: [ConnectionInfo]
+    let approvals: [Approval]
+
+    init() {
+        let services = """
+        [{"kind":"github","title":"GitHub","host":"github.com","detail":"munitoai/munikey, munitoai/monorepo","rights":["contents: write","pull requests: write"],"away":"lease"},
+         {"kind":"mcp","name":"linear","title":"Linear","host":"mcp.linear.app","detail":"as you","rights":["read","write","no tools delete_*"],"away":"tunnel"},
+         {"kind":"secrets","title":"Secrets","detail":"OPENAI_API_KEY","weak":true},
+         {"kind":"egress","title":"Egress","detail":"api.github.com, github.com, api.openai.com","rights":["adds the credential to each request to these hosts"]}]
+        """
+        let soon = Self.date(Date.now.addingTimeInterval(5 * 3600 + 42 * 60))
+        let later = Self.date(Date.now.addingTimeInterval(23 * 3600))
+        let question = Self.date(Date.now.addingTimeInterval(118))
+        status = Self.decode(#"{"version":"0.3.0","home":"~/.munikey","config_path":"~/.config/munikey/munikey.toml","app":true}"#)
+        grants = Self.decode("""
+        [{"id":"g_8d2kq1aa","profile":"dev","target":"sbx-api","summary":"","created":"\(soon)","expires":"\(soon)",
+          "attachments":[{"target":"sbx-api","status":"connected"}]},
+         {"id":"g_7cm0w3bb","profile":"review","target":"*","summary":"","created":"\(later)","expires":"\(later)",
+          "attachments":[{"target":"orca-feature-auth","status":"connected"},{"target":"orca-fix-billing","status":"waiting: the tunnel ended"}]}]
+        """)
+        profiles = Self.decode("""
+        [{"name":"dev","max_seconds":86400,"default_seconds":28800,"summary":"","services":\(services)}]
+        """)
+        connections = Self.decode("""
+        [{"service":"github","kind":"github","host":"github.com","title":"GitHub","connected":true,"detail":"munitoai · 12 repositories",
+          "manage":"https://github.com/apps/munikey-munitoai/installations/new","since":"\(soon)"},
+         {"service":"linear","kind":"mcp","url":"https://mcp.linear.app/mcp","host":"mcp.linear.app","title":"Linear","connected":true,
+          "detail":"mcp.linear.app","since":"\(soon)"},
+         {"service":"notion","kind":"mcp","url":"https://mcp.notion.com/mcp","host":"mcp.notion.com","title":"Notion","connected":true,
+          "detail":"mcp.notion.com","since":"\(soon)"},
+         {"service":"OPENAI_API_KEY","kind":"key","host":"api.openai.com","title":"OpenAI","connected":true,"detail":"api.openai.com · OPENAI_API_KEY","since":"\(soon)"}]
+        """)
+        approvals = Self.decode("""
+        [{"id":"q1","kind":"grant","profile":"dev","target":"sbx-api","seconds":28800,"services":\(services),
+          "message":"","expires":"\(question)"},
+         {"id":"q2","kind":"grant","profile":"review","target":"*","all":true,"seconds":86400,"services":\(services),
+          "message":"","expires":"\(question)"}]
+        """)
+    }
+
+    private static func date(_ date: Date) -> String { ISO8601DateFormatter().string(from: date) }
+
+    private static func decode<T: Decodable>(_ text: String) -> T {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        decoder.dateDecodingStrategy = .iso8601
+        do {
+            return try decoder.decode(T.self, from: Data(text.utf8))
+        } catch {
+            fatalError("The preview data does not decode: \(error)")
+        }
+    }
+}

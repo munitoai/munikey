@@ -5,6 +5,8 @@ public struct ServiceView: Codable, Sendable, Hashable {
     public var kind: String
     /// The name of an MCP server, such as linear.
     public var name: String?
+    /// The site of the service, whose icon the app shows.
+    public var host: String?
     public var title: String
     public var detail: String?
     public var rights: [String]?
@@ -93,6 +95,8 @@ public struct BrokerStatus: Codable, Sendable, Hashable {
     public var configPath: String
     public var configError: String?
     public var app: Bool
+    /// The program of the service, so the app can tell its own service from another one.
+    public var executable: String?
 }
 
 public struct AuditEvent: Codable, Sendable, Hashable {
@@ -127,9 +131,11 @@ public struct StartRequest: Codable, Sendable, Hashable {
 public struct ConnectionInfo: Codable, Sendable, Hashable, Identifiable {
     /// github, or the name of an MCP server.
     public var service: String
-    /// github or mcp.
+    /// github, mcp or key.
     public var kind: String
     public var url: String?
+    /// The site of the service, whose icon the app shows.
+    public var host: String?
     public var title: String
     public var connected: Bool
     public var detail: String?

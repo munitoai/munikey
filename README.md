@@ -100,12 +100,13 @@ endpoint.
 
 ## The app
 
-Munikey for macOS lives in the menu bar. It shows each open grant with its sandboxes and its time left, and it
-revokes a grant in one click. When Munikey needs your approval, a panel shows the profile, the sandbox, the length
-and each right, and you approve it with Touch ID. Settings show the profiles, the activity, and whether the app opens
-at login.
+Munikey for macOS lives in the menu bar, and uses the Liquid Glass design of macOS 26 and later. It shows each open
+grant with its sandboxes and its time left, and it revokes a grant in one click. When Munikey needs your approval, a
+panel shows the profile, the sandbox, the length and each right, and you approve it with Touch ID. Settings show the
+connections, the profiles, the activity, the command line, and whether the app opens at login.
 
-The app carries the Munikey service and the sandbox clients, and it starts the service when none runs. The command line
+The app carries the Munikey service and the sandbox clients, and it starts the service when none runs. When a service
+of another copy runs, such as the copy before an update, the app replaces it while no grant is open. The command line
 uses the same service, so a grant that a terminal starts is approved in the app.
 
 ## Install
@@ -118,8 +119,15 @@ mise run build:app  # dist/Munikey.app: the app, the service and the sandbox cli
 mise run build      # dist/munikey, and the sandbox clients for Linux on amd64 and arm64
 ```
 
-The app has an ad-hoc signature, so it runs on the Mac that built it. A Developer ID signature needs
-`SIGN_IDENTITY`. Settings copy the command that puts the `munikey` command of the app on your `PATH`.
+Open `Munikey.app`. At its first launch, it installs itself, and you type no command:
+
+1. It moves itself to the Applications folder, and opens from there.
+2. It puts the `munikey` command in a folder of your shell's `PATH` that you can write, such as `/opt/homebrew/bin`.
+   With no such folder, it asks for your password once, and uses `/usr/local/bin`.
+3. It opens at login, and its welcome window connects your accounts.
+
+The app needs macOS 26 or later. It has an ad-hoc signature, so it runs on the Mac that built it. A Developer ID
+signature needs `SIGN_IDENTITY`.
 
 Without the app, keep the two sandbox clients beside `munikey`. When a sandbox has no client, Munikey copies
 the one for its architecture into `~/.munikey/bin`.

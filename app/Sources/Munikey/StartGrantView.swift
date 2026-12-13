@@ -5,7 +5,7 @@ import SwiftUI
 struct StartGrantView: View {
     @Environment(BrokerModel.self) private var model
     @Environment(\.dismissWindow) private var dismissWindow
-    @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
 
     private enum Scope: Hashable { case one, all }
 
@@ -31,15 +31,18 @@ struct StartGrantView: View {
                     Text(error)
                 } actions: {
                     Button("Edit Profiles…") { try? Files.openConfig() }
+                        .buttonStyle(.glass)
                 }
             } else if model.profiles.isEmpty {
-                ContentUnavailableView {
-                    Label("No Profiles", systemImage: "person.badge.key")
-                } description: {
-                    Text("A profile names the rights that a grant gives.")
-                } actions: {
-                    Button("Edit Profiles…") { try? Files.openConfig() }
+                EmptyState(symbol: "link", color: .accentColor, title: String(localized: "Connect Your Accounts"),
+                           text: String(localized: "Connect GitHub, an MCP server or an API key, and Munikey makes a profile for them.")) {
+                    Button("Set Up Munikey…") {
+                        dismissWindow(id: WindowID.startGrant)
+                        openWindow(id: WindowID.welcome)
+                    }
+                    .buttonStyle(.glassProminent)
                 }
+                .padding(.vertical, 24)
             } else {
                 form
             }
@@ -116,12 +119,18 @@ struct StartGrantView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Cancel") { dismissWindow(id: WindowID.startGrant) }
-                    .keyboardShortcut(.cancelAction)
-                Button("Start Grant") { start() }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!canStart)
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        Button("Cancel") { dismissWindow(id: WindowID.startGrant) }
+                            .buttonStyle(.glass)
+                            .keyboardShortcut(.cancelAction)
+                        Button("Start Grant") { start() }
+                            .buttonStyle(.glassProminent)
+                            .keyboardShortcut(.defaultAction)
+                            .disabled(!canStart)
+                    }
+                    .controlSize(.large)
+                }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 16)

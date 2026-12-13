@@ -6,47 +6,124 @@ struct ServiceRow: View {
     let service: ServiceView
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: Self.symbol(service.kind, name: service.name))
-                .frame(width: 18)
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(service.title).fontWeight(.medium)
-                    if service.isWeak {
-                        Badge(String(localized: "Static"), color: .yellow)
-                            .help(Text("A copy of a static credential keeps all its rights until you change it."))
-                    }
-                    if service.isLease {
-                        Badge(String(localized: "Lease"), color: .blue)
-                            .help(Text("While your Mac sleeps, the sandbox keeps a short credential until it ends."))
-                    }
+        IconRow(title: service.title, subtitle: service.detail) {
+            ServiceIcon(kind: service.kind, name: service.name, host: service.host)
+        } accessory: {
+            HStack(spacing: 4) {
+                if service.isLease {
+                    Badge(String(localized: "Lease"), color: .blue)
+                        .help(Text("While your Mac sleeps, the sandbox keeps a short credential until it ends."))
                 }
-                if let detail = service.detail, !detail.isEmpty {
-                    Text(detail)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                }
-                if let rights = service.rights, !rights.isEmpty {
-                    Text(rights.joined(separator: " · "))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                if service.isWeak {
+                    Badge(String(localized: "Static"), color: .orange)
+                        .help(Text("A copy of a static credential keeps all its rights until you change it."))
                 }
             }
         }
-        .accessibilityElement(children: .combine)
+        .help(service.rights.map { Text($0.joined(separator: " · ")) } ?? Text(service.title))
+    }
+}
+
+/// One row of a list: an icon, a title, a short subtitle, and an accessory at the trailing edge. Each list of the app
+/// uses it, so icons, text and controls line up from row to row.
+struct IconRow<Icon: View, Accessory: View>: View {
+    let title: String
+    var subtitle: String?
+    @ViewBuilder let icon: Icon
+    @ViewBuilder let accessory: Accessory
+
+    var body: some View {
+        HStack(spacing: 12) {
+            icon
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            Spacer(minLength: 12)
+            accessory
+        }
+        .frame(minHeight: 34)
+    }
+}
+
+/// The real logo of a service, from its site, or a symbol tile until the logo arrives and when it has none.
+struct ServiceIcon: View {
+    let kind: String
+    var name: String?
+    var host: String?
+    var size: CGFloat = 28
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+        if let logo = LogoStore.shared.logo(for: host ?? (kind == "github" ? "github.com" : nil)) {
+            Image(nsImage: logo.image)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .padding(logo.opaque ? 0 : size * 0.16)
+                .frame(width: size, height: size)
+                .background(logo.opaque ? Color.clear : Color.white, in: shape)
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(.separator, lineWidth: 0.5))
+                .accessibilityHidden(true)
+        } else {
+            SymbolTile(kind: kind, name: name, size: size)
+        }
+    }
+}
+
+/// The symbol of a service on a tile of its color, as System Settings shows its panes.
+struct SymbolTile: View {
+    let symbol: String
+    let color: Color
+    var size: CGFloat = 28
+
+    init(symbol: String, color: Color, size: CGFloat = 28) {
+        self.symbol = symbol
+        self.color = color
+        self.size = size
+    }
+
+    init(kind: String, name: String? = nil, size: CGFloat = 28) {
+        self.init(symbol: Self.symbol(kind, name: name), color: Self.color(kind, name: name), size: size)
+    }
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.48, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(color.gradient, in: .rect(cornerRadius: size * 0.27, style: .continuous))
+            .accessibilityHidden(true)
     }
 
     static func symbol(_ kind: String, name: String? = nil) -> String {
         switch (kind, name) {
         case ("github", _): "arrow.triangle.branch"
-        case ("mcp", "linear"), ("linear", _): "checklist"
-        case ("mcp", _): "puzzlepiece.extension"
-        case ("secrets", _), ("key", _): "key"
+        case ("mcp", "linear"): "checklist"
+        case ("mcp", _): "puzzlepiece.extension.fill"
+        case ("key", _): "key.horizontal.fill"
+        case ("secrets", _): "key.fill"
         case ("egress", _): "network"
-        default: "circle"
+        default: "circle.fill"
+        }
+    }
+
+    static func color(_ kind: String, name: String? = nil) -> Color {
+        switch (kind, name) {
+        case ("github", _): Color(white: 0.2)
+        case ("mcp", "linear"): .indigo
+        case ("mcp", _): .purple
+        case ("key", _): .orange
+        case ("secrets", _): .yellow
+        case ("egress", _): .blue
+        default: .gray
         }
     }
 }
@@ -62,9 +139,9 @@ struct Badge: View {
 
     var body: some View {
         Text(text)
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1)
+            .font(.caption.weight(.medium))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
             .foregroundStyle(color)
             .background(color.opacity(0.16), in: .capsule)
     }
@@ -100,27 +177,3 @@ struct StatusDot: View {
     }
 }
 
-/// A full-width row of the menu bar window, highlighted under the pointer as a menu item is.
-struct MenuRowStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        MenuRow(configuration: configuration)
-    }
-
-    private struct MenuRow: View {
-        let configuration: ButtonStyleConfiguration
-        @ViewState private var hovering = false
-        @Environment(\.isEnabled) private var isEnabled
-
-        var body: some View {
-            configuration.label
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .contentShape(.rect)
-                .foregroundStyle(hovering && isEnabled ? Color.white : Color.primary)
-                .background(hovering && isEnabled ? Color.accentColor : .clear, in: .rect(cornerRadius: 5))
-                .opacity(isEnabled ? 1 : 0.4)
-                .onHover { hovering = $0 }
-        }
-    }
-}
