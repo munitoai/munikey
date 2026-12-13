@@ -39,6 +39,7 @@ Usage:
   munikey connect mcp URL [--name NAME]                       sign in to a remote MCP server, such as Notion's
   munikey connect linear                                      the same, for Linear's MCP server
   munikey connect key openai|anthropic|gemini|munito          keep an API key; the proxy adds it to each request
+  munikey connect key munito --from munito-login              keep the key that munito login saved
   munikey connect key NAME --host HOST [--header H] [--value "Bearer {secret:NAME}"]
   munikey connections                                         show the connected accounts
   munikey disconnect github|NAME
@@ -414,17 +415,20 @@ func connectKey(ctx context.Context, args []string) error {
 	fs.StringVar(&req.Host, "host", "", "the host whose requests get the key, such as api.example.com")
 	fs.StringVar(&req.Header, "header", "", "the header that holds the key (Authorization)")
 	fs.StringVar(&req.Value, "value", "", "the value of the header, with the key as {secret:NAME} (Bearer {secret:NAME})")
+	fs.StringVar(&req.From, "from", "", "munito-login: the key that munito login saved, with no paste")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
 	if req.Preset == "" && req.Host == "" {
 		return errors.New("give --host, the host whose requests get the key")
 	}
-	key, err := readKey("Paste the key, then press Return: ")
-	if err != nil {
-		return err
+	if req.From == "" {
+		key, err := readKey("Paste the key, then press Return: ")
+		if err != nil {
+			return err
+		}
+		req.Key = key
 	}
-	req.Key = key
 	var view broker.ConnectionView
 	if err := call(ctx, http.MethodPost, "/v1/keys", req, &view); err != nil {
 		return err
@@ -514,13 +518,30 @@ func connections(ctx context.Context) error {
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	for _, v := range views {
-		state := "not connected: munikey connect " + v.Service
+		state := "not connected: " + connectCommand(v)
 		if v.Connected {
 			state = v.Detail + ", since " + v.Since.Local().Format("Jan 2")
 		}
 		fmt.Fprintf(w, "%s\t%s\n", v.Title, state)
 	}
 	return w.Flush()
+}
+
+// connectCommand is the command that connects a service that is not connected yet.
+func connectCommand(v broker.ConnectionView) string {
+	if v.Kind != "key" {
+		return "munikey connect " + v.Service
+	}
+	name := v.Service
+	for preset, p := range config.KeyPresets {
+		if p.Name == v.Service {
+			name = preset
+		}
+	}
+	if v.Suggestion != "" {
+		return "munikey connect key " + name + " --from " + v.Suggestion
+	}
+	return "munikey connect key " + name
 }
 
 func disconnect(ctx context.Context, args []string) error {
