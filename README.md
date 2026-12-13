@@ -142,6 +142,7 @@ munikey connect github              # or: munikey connect github --org acme
 munikey connect mcp https://mcp.notion.com/mcp
 munikey connect linear              # the same as: munikey connect mcp https://mcp.linear.app/mcp
 munikey connect key openai          # also anthropic, gemini, munito, or NAME --host HOST
+munikey connect key munito --from munito-login   # the key that munito login saved, with no paste
 ```
 
 - **GitHub:** Munikey makes a GitHub App of your own. In the browser, you click **Create GitHub App**, then you choose
