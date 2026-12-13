@@ -86,9 +86,9 @@ import Testing
 
     @Test func connectionsAndFlowsDecodeFromGo() throws {
         let connections = try JSON.decoder.decode([ConnectionInfo].self, from: Data("""
-        [{"service":"github","title":"GitHub","connected":true,"detail":"The app munikey-acme on acme, 2 repositories",
+        [{"service":"github","kind":"github","title":"GitHub","connected":true,"detail":"The app munikey-acme on acme, 2 repositories",
           "manage":"https://github.com/apps/munikey-acme/installations/new","since":"2026-12-12T20:41:03.123456-08:00"},
-         {"service":"linear","title":"Linear","connected":false}]
+         {"service":"linear","kind":"mcp","url":"https://mcp.linear.app/mcp","title":"Linear","connected":false}]
         """.utf8))
         #expect(connections.map(\.id) == ["github", "linear"])
         #expect(connections[0].connected && connections[0].since != nil && connections[1].since == nil)
@@ -97,6 +97,9 @@ import Testing
         #expect(ControlClient.decodeEvent(#"{"type":"connections"}"#) == .connectionsChanged)
         let request = String(decoding: try JSON.encoder.encode(ConnectRequest(service: "github", owner: "acme")), as: UTF8.self)
         #expect(request.contains(#""owner":"acme""#) && request.contains(#""service":"github""#))
+        #expect(connections[1].kind == "mcp" && connections[1].url == "https://mcp.linear.app/mcp")
+        let server = String(decoding: try JSON.encoder.encode(ConnectRequest(service: "mcp", url: "https://mcp.notion.com/mcp", name: "notion")), as: UTF8.self)
+        #expect(server.contains(#""url":"https:\/\/mcp.notion.com\/mcp""#) && server.contains(#""name":"notion""#))
     }
 
     @Test func aStartRequestEncodesAsTheBrokerReadsIt() throws {

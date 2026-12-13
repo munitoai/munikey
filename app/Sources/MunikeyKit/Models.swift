@@ -3,6 +3,8 @@ import Foundation
 /// What the broker gives for one service of a profile.
 public struct ServiceView: Codable, Sendable, Hashable {
     public var kind: String
+    /// The name of an MCP server, such as linear.
+    public var name: String?
     public var title: String
     public var detail: String?
     public var rights: [String]?
@@ -123,7 +125,11 @@ public struct StartRequest: Codable, Sendable, Hashable {
 
 /// An account that Munikey connected: a GitHub App of the person, or a Linear sign-in.
 public struct ConnectionInfo: Codable, Sendable, Hashable, Identifiable {
+    /// github, or the name of an MCP server.
     public var service: String
+    /// github or mcp.
+    public var kind: String
+    public var url: String?
     public var title: String
     public var connected: Bool
     public var detail: String?
@@ -150,10 +156,14 @@ public struct ConnectFlow: Codable, Sendable, Hashable {
 public struct ConnectRequest: Codable, Sendable, Hashable {
     public var service: String
     public var owner: String?
+    public var url: String?
+    public var name: String?
 
-    public init(service: String, owner: String?) {
+    public init(service: String, owner: String? = nil, url: String? = nil, name: String? = nil) {
         self.service = service
         self.owner = owner
+        self.url = url
+        self.name = name
     }
 }
 

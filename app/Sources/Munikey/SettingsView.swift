@@ -125,17 +125,33 @@ private struct PathActions: View {
 private struct ConnectionsSettings: View {
     @Environment(BrokerModel.self) private var model
     @AppStorage("githubOrganization") private var organization = ""
+    @ViewState private var serverURL = ""
 
     var body: some View {
         Form {
             Section {
                 ForEach(model.connections) { connection in
-                    ConnectionRow(connection: connection, organization: connection.service == "github" ? $organization : nil)
+                    ConnectionRow(connection: connection, organization: connection.kind == "github" ? $organization : nil)
                 }
             } footer: {
-                Text("Munikey makes a GitHub App of your own and keeps its key in your Keychain. Linear needs no app: you sign in once.")
+                Text("Munikey makes a GitHub App of your own and keeps its key in your Keychain. An MCP server needs no app: you sign in once.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+            Section("Add an MCP Server") {
+                HStack {
+                    TextField("Address", text: $serverURL, prompt: Text("https://mcp.example.com/mcp"))
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(addServer)
+                    Button("Connect…", action: addServer)
+                        .disabled(URL(string: serverURL)?.host() == nil || model.connecting != nil)
+                }
+                if !model.connections.contains(where: { $0.service == "linear" }) {
+                    LabeledContent("Linear") {
+                        Button("Connect…") { Task { await model.connect(ConnectRequest(service: "linear", name: "linear")) } }
+                            .disabled(model.connecting != nil)
+                    }
+                }
             }
             if let error = model.connectError {
                 Section {
@@ -148,6 +164,15 @@ private struct ConnectionsSettings: View {
         .formStyle(.grouped)
         .task { await model.loadConnections() }
     }
+
+    private func addServer() {
+        let address = serverURL.trimmingCharacters(in: .whitespaces)
+        guard URL(string: address)?.host() != nil else { return }
+        Task {
+            await model.connect(ConnectRequest(service: "mcp", url: address))
+            if model.connectError == nil { serverURL = "" }
+        }
+    }
 }
 
 private struct ConnectionRow: View {
@@ -158,7 +183,7 @@ private struct ConnectionRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Image(systemName: ServiceRow.symbol(connection.service))
+                Image(systemName: ServiceRow.symbol(connection.kind, name: connection.service))
                     .foregroundStyle(.secondary)
                     .frame(width: 20)
                 VStack(alignment: .leading, spacing: 2) {
@@ -181,11 +206,9 @@ private struct ConnectionRow: View {
                             Task { await model.disconnect(service: connection.service) }
                         }
                     }
-                    Button(connection.connected ? "Connect Again…" : "Connect…") {
-                        Task { await model.connect(service: connection.service, owner: organization?.wrappedValue) }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(model.connecting != nil)
+                    Button(connection.connected ? "Connect Again…" : "Connect…") { Task { await model.connect(request) } }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.connecting != nil)
                 }
             }
             if let organization, !connection.connected {
@@ -196,6 +219,14 @@ private struct ConnectionRow: View {
             }
         }
         .padding(.vertical, 4)
+    }
+
+    private var request: ConnectRequest {
+        if connection.kind == "github" {
+            let owner = organization?.wrappedValue.trimmingCharacters(in: .whitespaces) ?? ""
+            return ConnectRequest(service: "github", owner: owner.isEmpty ? nil : owner)
+        }
+        return ConnectRequest(service: "mcp", url: connection.url, name: connection.service)
     }
 }
 
@@ -212,7 +243,7 @@ private struct ProfilesSettings: View {
                 }
             } else if model.profiles.isEmpty {
                 ContentUnavailableView("No Profiles", systemImage: "person.badge.key",
-                                       description: Text("Connect GitHub or Linear, and Munikey makes a profile for them."))
+                                       description: Text("Connect GitHub or an MCP server, and Munikey makes a profile for them."))
             } else {
                 List {
                     ForEach(model.profiles) { profile in

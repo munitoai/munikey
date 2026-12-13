@@ -142,7 +142,7 @@ func TestTheAppGetsEachQuestionWithItsDetailsAndItsAnswerStartsTheGrant(t *testi
 	for _, s := range question.Services {
 		kinds = append(kinds, s.Kind)
 	}
-	if strings.Join(kinds, ",") != "github,linear,secrets" || question.Services[0].Detail != "acme/app" ||
+	if strings.Join(kinds, ",") != "github,mcp,secrets" || question.Services[1].Name != "linear" || question.Services[0].Detail != "acme/app" ||
 		!strings.Contains(strings.Join(question.Services[0].Rights, ","), "contents: write") {
 		t.Fatalf("services %+v", question.Services)
 	}

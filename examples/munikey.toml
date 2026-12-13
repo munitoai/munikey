@@ -1,7 +1,7 @@
 # Munikey: put this file at ~/.config/munikey/munikey.toml.
-# You need it only for more than one profile. With `munikey connect github` and `munikey connect linear`, and with no
-# file, the profile "dev" gives each connected account. Here, an empty [profiles.NAME.github] or
-# [profiles.NAME.linear] section uses the connection.
+# You need it only for more than one profile. With `munikey connect github` and `munikey connect mcp URL`, and with
+# no file, the profile "dev" gives each connected account. Here, an empty [profiles.NAME.github] or
+# [profiles.NAME.mcp.SERVER] section uses the connection.
 # A reference such as "keychain:munikey/github-app-key" names where the broker reads a credential.
 # It reads each credential on this machine, and it never writes one to this file.
 
@@ -29,10 +29,11 @@ permissions = { contents = "write", pull_requests = "write" }
 away = "tunnel"
 # An app of another account instead: app_client_id, private_key and installation_id. A static token: token = "...".
 
-# Linear: the broker reaches Linear's MCP server for the agent, with the sign-in of munikey connect linear, which it
-# keeps and refreshes. A Linear OAuth app of your own can act as an app user: give client_id, token = "keychain:...",
-# and actor = "app", then run munikey login linear --profile dev.
-[profiles.dev.linear]
+# MCP servers: the broker reaches each one for the agent, with the sign-in of munikey connect, which it keeps and
+# refreshes. The agents of the sandbox get each one with no setup. An OAuth client of your own, such as a Linear OAuth
+# app that acts as an app user, needs client_id, token, authorize, token_url and authorize_params = { actor = "app" },
+# then munikey login linear --profile dev.
+[profiles.dev.mcp.linear]
 deny_tools = ["delete_*"]
 ask_tools = ["update_project"]
 # "lease": while this machine sleeps, the sandbox uses the access token until it ends, and filters the tools itself.

@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"strings"
 	"syscall"
+
+	"github.com/munitoai/munikey/internal/wire"
 )
 
 // GitHelper answers git's credential protocol for github.com. Only "get" gives anything. On a failure it says why
@@ -54,7 +56,8 @@ func GitHelper(ctx context.Context, open func() (Credentials, error), action str
 // ExecOptions names what a command gets in its environment.
 type ExecOptions struct {
 	GitHubEnv string
-	LinearEnv string
+	// MCPEnv maps an environment variable to the name of an MCP server whose profile chose a lease.
+	MCPEnv map[string]string
 	// Secrets maps an environment variable to the name of a secret of the profile.
 	Secrets map[string]string
 }
@@ -72,12 +75,12 @@ func Exec(ctx context.Context, c Credentials, opts ExecOptions, argv []string) e
 		}
 		env = append(env, opts.GitHubEnv+"="+token.Token)
 	}
-	if opts.LinearEnv != "" {
-		token, err := c.Token(ctx, "linear", "")
+	for variable, name := range opts.MCPEnv {
+		token, err := c.Token(ctx, wire.MCPService(name), "")
 		if err != nil {
 			return err
 		}
-		env = append(env, opts.LinearEnv+"="+token.Token)
+		env = append(env, variable+"="+token.Token)
 	}
 	for variable, name := range opts.Secrets {
 		value, err := c.Secret(ctx, name)

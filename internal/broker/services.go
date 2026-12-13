@@ -11,34 +11,34 @@ import (
 
 	"github.com/munitoai/munikey/internal/config"
 	"github.com/munitoai/munikey/internal/github"
-	"github.com/munitoai/munikey/internal/linear"
+	"github.com/munitoai/munikey/internal/oauth"
 	"github.com/munitoai/munikey/internal/source"
 	"github.com/munitoai/munikey/internal/wire"
 )
 
 // Services turns a profile into credentials. It reads root credentials from their sources each time, and keeps only
-// the Linear token sets in memory, because a refresh rotates them.
+// the OAuth token sets of the MCP servers in memory, because a refresh can rotate them.
 type Services struct {
 	mu     sync.Mutex
-	linear map[string]*linear.Tokens
+	tokens map[string]*oauth.Tokens
 	// Tests replace these.
 	NewResolver func(*config.Infisical) *source.Resolver
 	NewMinter   func(api string) *github.Minter
-	NewOAuth    func(l *config.Linear) *linear.OAuth
+	NewOAuth    func(m *config.MCP) *oauth.Client
 }
 
 func NewServices() *Services {
 	return &Services{
-		linear:      map[string]*linear.Tokens{},
+		tokens:      map[string]*oauth.Tokens{},
 		NewResolver: source.New,
 		NewMinter:   github.NewMinter,
 		NewOAuth:    newOAuth,
 	}
 }
 
-func newOAuth(l *config.Linear) *linear.OAuth {
-	o := linear.NewOAuth(l.ClientID, l.API, l.Authorize)
-	o.TokenURL, o.RevokeURL, o.Resource = l.TokenURL, l.RevokeURL, l.Resource
+func newOAuth(m *config.MCP) *oauth.Client {
+	o := oauth.New(m.ClientID, m.Authorize, m.TokenURL, m.RevokeURL, m.Resource)
+	o.Params = m.Params
 	return o
 }
 
@@ -83,30 +83,30 @@ func sameRepository(asked string) func(string) bool {
 	}
 }
 
-// LinearTokens is the token set of the profile, shared by each grant that uses the same sign-in.
-func (s *Services) LinearTokens(g *grant) *linear.Tokens {
-	l := g.profile.Linear
-	key := l.ClientID + " " + l.Token
+// MCPTokens is the token set of one MCP server of the profile, shared by each grant that uses the same sign-in.
+func (s *Services) MCPTokens(g *grant, name string) *oauth.Tokens {
+	m := g.profile.MCP[name]
+	key := m.ClientID + " " + m.Token
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if t, ok := s.linear[key]; ok {
+	if t, ok := s.tokens[key]; ok {
 		return t
 	}
-	t := &linear.Tokens{OAuth: s.NewOAuth(l), Store: refStore{resolver: s.NewResolver(g.infisical), ref: l.Token}}
-	s.linear[key] = t
+	t := &oauth.Tokens{OAuth: s.NewOAuth(m), Store: refStore{resolver: s.NewResolver(g.infisical), ref: m.Token}}
+	s.tokens[key] = t
 	return t
 }
 
-// LinearLease gives the access token itself, only to a grant whose profile chose a lease for Linear.
-func (s *Services) LinearLease(ctx context.Context, g *grant) (wire.TokenResponse, error) {
-	l := g.profile.Linear
-	if l == nil {
-		return wire.TokenResponse{}, refusal("the grant gives no Linear access")
+// MCPLease gives the access token itself, only to a grant whose profile chose a lease for the server.
+func (s *Services) MCPLease(ctx context.Context, g *grant, name string) (wire.TokenResponse, error) {
+	m := g.profile.MCP[name]
+	if m == nil {
+		return wire.TokenResponse{}, refusal(fmt.Sprintf("the grant gives no MCP server %s", name))
 	}
-	if l.Away != config.AwayLease {
-		return wire.TokenResponse{}, refusal("in tunnel mode the Linear token stays with Munikey: use the MCP endpoint")
+	if m.Away != config.AwayLease {
+		return wire.TokenResponse{}, refusal(fmt.Sprintf("in tunnel mode the token of %s stays with Munikey: use the MCP endpoint", name))
 	}
-	set, err := s.LinearTokens(g).Access(ctx)
+	set, err := s.MCPTokens(g, name).Access(ctx)
 	if err != nil {
 		return wire.TokenResponse{}, err
 	}
@@ -114,7 +114,7 @@ func (s *Services) LinearLease(ctx context.Context, g *grant) (wire.TokenRespons
 	if g.Expires.Before(expires) {
 		expires = g.Expires
 	}
-	g.addLease(issued{service: "linear", token: set.AccessToken})
+	g.addLease(issued{service: wire.MCPService(name), token: set.AccessToken})
 	return wire.TokenResponse{Token: set.AccessToken, ExpiresAt: expires, Lease: true}, nil
 }
 
@@ -130,15 +130,14 @@ func (s *Services) Secret(ctx context.Context, g *grant, name string) (string, e
 // Revoke ends each lease that the grant gave, where the service can end it.
 func (s *Services) Revoke(ctx context.Context, g *grant) []error {
 	var errs []error
-	renew := false
+	renew := map[string]bool{}
 	seen := map[string]bool{}
 	for _, lease := range g.takeLeases() {
 		if seen[lease.token] {
 			continue
 		}
 		seen[lease.token] = true
-		switch lease.service {
-		case "github":
+		if lease.service == "github" {
 			// GitHub ends each installation token after one hour by itself.
 			if time.Since(lease.at) > 61*time.Minute {
 				continue
@@ -146,17 +145,20 @@ func (s *Services) Revoke(ctx context.Context, g *grant) []error {
 			if err := s.NewMinter(g.profile.GitHub.API).Revoke(ctx, lease.token); err != nil {
 				errs = append(errs, err)
 			}
-		case "linear":
-			tokens := s.LinearTokens(g)
-			if err := tokens.OAuth.Revoke(ctx, lease.token); err != nil {
-				errs = append(errs, err)
-			}
-			renew = true
+			continue
 		}
+		name, ok := strings.CutPrefix(lease.service, "mcp:")
+		if !ok || g.profile.MCP[name] == nil {
+			continue
+		}
+		if err := s.MCPTokens(g, name).OAuth.Revoke(ctx, lease.token); err != nil {
+			errs = append(errs, err)
+		}
+		renew[name] = true
 	}
-	if renew {
-		// The broker used the same access token, so it takes a new one.
-		if _, err := s.LinearTokens(g).Renew(ctx); err != nil {
+	// The broker used the same access token, so it takes a new one.
+	for name := range renew {
+		if _, err := s.MCPTokens(g, name).Renew(ctx); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -169,19 +171,19 @@ type refStore struct {
 	ref      string
 }
 
-func (r refStore) Load(ctx context.Context) (linear.TokenSet, error) {
+func (r refStore) Load(ctx context.Context) (oauth.TokenSet, error) {
 	text, err := r.resolver.Get(ctx, r.ref)
 	if err != nil {
-		return linear.TokenSet{}, err
+		return oauth.TokenSet{}, err
 	}
-	var set linear.TokenSet
+	var set oauth.TokenSet
 	if err := json.Unmarshal([]byte(text), &set); err != nil {
-		return linear.TokenSet{}, fmt.Errorf("%s does not hold a sign-in of Munikey: %w", r.ref, err)
+		return oauth.TokenSet{}, fmt.Errorf("%s does not hold a sign-in of Munikey: %w", r.ref, err)
 	}
 	return set, nil
 }
 
-func (r refStore) Save(ctx context.Context, set linear.TokenSet) error {
+func (r refStore) Save(ctx context.Context, set oauth.TokenSet) error {
 	data, err := json.Marshal(set)
 	if err != nil {
 		return err

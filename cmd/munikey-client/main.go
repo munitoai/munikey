@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"os/signal"
 	"slices"
@@ -24,12 +25,12 @@ Usage:
   munikey-client serve [--mcp 127.0.0.1:8719] [--proxy 127.0.0.1:8720]
                                             the daemon: leases, MCP and the egress proxy
   munikey-client env                        the shell variables of the egress proxy, for eval
-  munikey-client mcp linear                 the Linear MCP server of the grant, over stdio
-  munikey-client wire linear                add the MCP server to each agent of this user
+  munikey-client mcp NAME                   an MCP server of the grant, such as linear, over stdio
+  munikey-client wire NAME...               add the MCP servers to each agent of this user
   munikey-client unwire                     remove what wire added
   munikey-client git get|store|erase        a credential helper of git, for github.com
-  munikey-client token github|linear [--repo OWNER/NAME]
-  munikey-client exec [--github-env GH_TOKEN] [--linear-env NAME] [--secret NAME|ENV=NAME]... -- COMMAND...
+  munikey-client token github|NAME [--repo OWNER/NAME]       NAME: an MCP server whose profile chose a lease
+  munikey-client exec [--github-env GH_TOKEN] [--mcp-env ENV=NAME]... [--secret NAME|ENV=NAME]... -- COMMAND...
   munikey-client status
   munikey-client version
 `
@@ -80,7 +81,11 @@ func main() {
 
 func token(ctx context.Context, dir string, args []string) error {
 	if len(args) == 0 {
-		return errors.New("token needs a service: github or linear")
+		return errors.New("token needs a service: github, or the name of an MCP server")
+	}
+	service := args[0]
+	if service != "github" {
+		service = wire.MCPService(service)
 	}
 	fs := flag.NewFlagSet("token", flag.ContinueOnError)
 	repo := fs.String("repo", "", "the repository that the token is for")
@@ -91,7 +96,7 @@ func token(ctx context.Context, dir string, args []string) error {
 	if err != nil {
 		return err
 	}
-	t, err := c.Token(ctx, args[0], *repo)
+	t, err := c.Token(ctx, service, *repo)
 	if err != nil {
 		return err
 	}
@@ -117,9 +122,10 @@ func (s secretFlags) Set(value string) error {
 
 func execCommand(ctx context.Context, dir string, args []string) error {
 	fs := flag.NewFlagSet("exec", flag.ContinueOnError)
-	opts := client.ExecOptions{Secrets: secretFlags{}}
+	opts := client.ExecOptions{Secrets: secretFlags{}, MCPEnv: secretFlags{}}
 	fs.StringVar(&opts.GitHubEnv, "github-env", "", "put a GitHub token in this variable, such as GH_TOKEN")
-	fs.StringVar(&opts.LinearEnv, "linear-env", "", "put a Linear lease in this variable")
+	fs.Var(secretFlags(opts.MCPEnv), "mcp-env", "put the lease of an MCP server in a variable: ENV=NAME")
+	fs.Func("linear-env", "put the lease of Linear in this variable", func(v string) error { opts.MCPEnv[v] = "linear"; return nil })
 	fs.Var(secretFlags(opts.Secrets), "secret", "put a secret of the profile in a variable: NAME, or ENV=NAME")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -147,6 +153,14 @@ func credentials(dir string) (client.Credentials, error) {
 	return c, nil
 }
 
+// serverName says whether a name can name an MCP server, as the profiles allow.
+func serverName(name string) bool {
+	if name == "" || len(name) > 32 || strings.HasPrefix(name, "-") {
+		return false
+	}
+	return strings.Trim(name, "abcdefghijklmnopqrstuvwxyz0123456789-") == ""
+}
+
 func wireAgents(ctx context.Context, dir, action string, servers []string) error {
 	self, err := os.Executable()
 	if err != nil {
@@ -158,16 +172,16 @@ func wireAgents(ctx context.Context, dir, action string, servers []string) error
 		return client.Unwire(ctx, dir, self, os.Stdout)
 	}
 	for _, server := range servers {
-		if server != "linear" {
-			return fmt.Errorf("no MCP server %q: wire knows linear", server)
+		if !serverName(server) {
+			return fmt.Errorf("%q is not the name of an MCP server", server)
 		}
 	}
 	return client.Wire(ctx, dir, self, servers, os.Stdout)
 }
 
 func mcpStdio(ctx context.Context, dir string, args []string) error {
-	if len(args) != 1 || args[0] != "linear" {
-		return errors.New("mcp needs the name of a server: linear")
+	if len(args) != 1 || !serverName(args[0]) {
+		return errors.New("mcp needs the name of a server, such as linear")
 	}
 	local, err := client.Connect(dir)
 	if err != nil {
@@ -223,8 +237,8 @@ func status(ctx context.Context, dir string) error {
 		}
 		fmt.Printf("github: %s, %s\n", gh.Away, repositories)
 	}
-	if l := g.Services.Linear; l != nil {
-		fmt.Printf("linear: %s, MCP at http://%s/linear\n", l.Away, wire.MCPAddress)
+	for _, name := range slices.Sorted(maps.Keys(g.Services.MCP)) {
+		fmt.Printf("mcp %s: %s, munikey-client mcp %s, or http://%s/%s\n", name, g.Services.MCP[name].Away, name, wire.MCPAddress, name)
 	}
 	if len(g.Services.Secrets) > 0 {
 		through := "through exec only"

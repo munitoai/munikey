@@ -130,6 +130,7 @@ elif command -v munikey-client >/dev/null 2>&1; then C="$(command -v munikey-cli
 echo "home=$HOME"
 echo "arch=$(uname -m)"
 echo "client=$C"
+if [ -n "$C" ]; then echo "client_version=$("$C" version 2>/dev/null | awk '{print $2}')"; fi
 echo "git=$(command -v git || true)"
 `
 
@@ -150,7 +151,9 @@ func (a *attachment) prepare(ctx context.Context) error {
 		return fmt.Errorf("prepare the sandbox: it did not say its home folder")
 	}
 	client := facts["client"]
-	if client == "" {
+	// A client of another release reads another grant file, so the sandbox gets the client of this release.
+	stale := client != "" && a.d.Version != "" && a.d.Version != "dev" && facts["client_version"] != a.d.Version
+	if client == "" || stale {
 		if client, err = a.upload(ctx, facts["arch"]); err != nil {
 			return err
 		}
@@ -167,9 +170,9 @@ func (a *attachment) prepare(ctx context.Context) error {
 	if g.profile.Egress {
 		setup = append(setup, hookScript(client))
 	}
-	// Each agent of the sandbox user gets the MCP server of the grant, so no agent needs setup.
-	if g.profile.Linear != nil {
-		setup = append(setup, fmt.Sprintf(`%s wire linear >>"$HOME/.munikey/serve.log" 2>&1 || true`, shellQuote(client)))
+	// Each agent of the sandbox user gets the MCP servers of the grant, so no agent needs setup.
+	if names := g.profile.MCPNames(); len(names) > 0 {
+		setup = append(setup, fmt.Sprintf(`%s wire %s >>"$HOME/.munikey/serve.log" 2>&1 || true`, shellQuote(client), strings.Join(names, " ")))
 	}
 	a.client = client
 	if _, err := a.d.Remote.Run(ctx, a.Target, "sh -s", strings.NewReader(strings.Join(setup, "\n")+"\n")); err != nil {
@@ -302,8 +305,11 @@ func grantFile(g *grant, a *attachment) wire.GrantFile {
 	if gh := g.profile.GitHub; gh != nil {
 		file.Services.GitHub = &wire.GitHub{Away: gh.Away, Repositories: gh.Repositories}
 	}
-	if l := g.profile.Linear; l != nil {
-		file.Services.Linear = &wire.Linear{Away: l.Away, MCP: l.MCP, Filter: linearFilter(l)}
+	for name, m := range g.profile.MCP {
+		if file.Services.MCP == nil {
+			file.Services.MCP = map[string]*wire.MCP{}
+		}
+		file.Services.MCP[name] = &wire.MCP{Away: m.Away, URL: m.URL, Filter: mcpFilter(m)}
 	}
 	for name := range g.profile.Secrets {
 		file.Services.Secrets = append(file.Services.Secrets, name)
@@ -318,8 +324,8 @@ func grantFile(g *grant, a *attachment) wire.GrantFile {
 	return file
 }
 
-func linearFilter(l *config.Linear) mcp.Filter {
-	return mcp.Filter{Allow: l.AllowTools, Deny: l.DenyTools, Ask: l.AskTools}
+func mcpFilter(m *config.MCP) mcp.Filter {
+	return mcp.Filter{Allow: m.AllowTools, Deny: m.DenyTools, Ask: m.AskTools}
 }
 
 func parseFacts(out string) map[string]string {
@@ -379,12 +385,17 @@ func (a *attachment) handler() http.Handler {
 			return
 		}
 		event := Event{Event: "token", Service: req.Service, Detail: req.Repository}
-		switch req.Service {
-		case "github":
+		// "linear" is the name of the service in the client 0.1.
+		if req.Service == "linear" {
+			req.Service = wire.MCPService("linear")
+		}
+		name, isMCP := strings.CutPrefix(req.Service, "mcp:")
+		switch {
+		case req.Service == "github":
 			token, err := d.Services.GitHub(r.Context(), g, req.Repository)
 			answer(w, event, token, err)
-		case "linear":
-			token, err := d.Services.LinearLease(r.Context(), g)
+		case isMCP:
+			token, err := d.Services.MCPLease(r.Context(), g, name)
 			answer(w, event, token, err)
 		default:
 			answer(w, event, nil, refusal(fmt.Sprintf("no service %q", req.Service)))
@@ -398,27 +409,29 @@ func (a *attachment) handler() http.Handler {
 		value, err := d.Services.Secret(r.Context(), g, req.Name)
 		answer(w, Event{Event: "secret", Service: "secrets", Detail: req.Name}, wire.SecretResponse{Value: value}, err)
 	})
-	if l := g.profile.Linear; l != nil {
-		tokens := d.Services.LinearTokens(g)
-		proxy, err := mcp.New(l.MCP, func(ctx context.Context) (string, error) {
+	for name, m := range g.profile.MCP {
+		tokens := d.Services.MCPTokens(g, name)
+		proxy, err := mcp.New(m.URL, func(ctx context.Context) (string, error) {
 			set, err := tokens.Access(ctx)
 			return set.AccessToken, err
-		}, linearFilter(l))
-		if err == nil {
-			proxy.Ask = func(ctx context.Context, tool string) bool {
-				ok, err := d.Approver.Approve(ctx, Approval{Kind: KindTool, Profile: g.Profile, Target: a.Target,
-					Service: "linear", Tool: tool, Message: fmt.Sprintf("Allow the agent in %s to call the Linear tool %s?", a.Target, tool)})
-				return err == nil && ok
-			}
-			proxy.Record = func(tool string, decision mcp.Decision) {
-				record(Event{Event: "mcp", Service: "linear", Detail: tool, Outcome: decision.String()})
-			}
-			mux.Handle("/v1/mcp/linear", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if live(w) {
-					proxy.ServeHTTP(w, r)
-				}
-			}))
+		}, mcpFilter(m))
+		if err != nil {
+			log.Printf("grant %s: the MCP server %s: %v", g.ID, name, err)
+			continue
 		}
+		proxy.Ask = func(ctx context.Context, tool string) bool {
+			ok, err := d.Approver.Approve(ctx, Approval{Kind: KindTool, Profile: g.Profile, Target: a.Target,
+				Service: name, Tool: tool, Message: fmt.Sprintf("Allow the agent in %s to call the %s tool %s?", a.Target, m.Title(), tool)})
+			return err == nil && ok
+		}
+		proxy.Record = func(tool string, decision mcp.Decision) {
+			record(Event{Event: "mcp", Service: name, Detail: tool, Outcome: decision.String()})
+		}
+		mux.Handle("/v1/mcp/"+name, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if live(w) {
+				proxy.ServeHTTP(w, r)
+			}
+		}))
 	}
 	return mux
 }

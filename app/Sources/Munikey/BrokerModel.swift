@@ -117,12 +117,12 @@ final class BrokerModel {
     }
 
     /// Starts a flow, opens its page in the browser, and waits until the person finishes it there.
-    func connect(service: String, owner: String? = nil) async {
+    func connect(_ request: ConnectRequest) async {
         connectError = nil
-        connecting = service
+        connecting = request.name ?? request.service
         defer { connecting = nil }
         do {
-            var flow = try await client.connect(ConnectRequest(service: service, owner: owner?.isEmpty == false ? owner : nil))
+            var flow = try await client.connect(request)
             if let url = flow.url.flatMap(URL.init(string:)) {
                 NSWorkspace.shared.open(url)
             }

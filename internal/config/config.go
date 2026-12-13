@@ -51,11 +51,13 @@ type Client struct {
 
 // Profile is a named set of rights. A grant gives one profile to one sandbox, or to all of them.
 type Profile struct {
-	Name     string            `toml:"-"`
-	MaxGrant Duration          `toml:"max_grant"`
-	GitHub   *GitHub           `toml:"github"`
-	Linear   *Linear           `toml:"linear"`
-	Secrets  map[string]string `toml:"secrets"`
+	Name     string   `toml:"-"`
+	MaxGrant Duration `toml:"max_grant"`
+	GitHub   *GitHub  `toml:"github"`
+	// MCP holds the remote MCP servers of the profile, by name. Linear is an older name of MCP["linear"].
+	MCP     map[string]*MCP   `toml:"mcp"`
+	Linear  *MCP              `toml:"linear"`
+	Secrets map[string]string `toml:"secrets"`
 	// Egress turns on the proxy in the sandbox, which adds credentials to requests to the hosts of the profile.
 	Egress bool       `toml:"egress"`
 	HTTP   []HTTPRule `toml:"http"`
@@ -147,27 +149,41 @@ type GitHub struct {
 	fromConnection bool
 }
 
-// Linear reaches Linear's MCP server with an OAuth token that the broker keeps, refreshes and never sends in
-// tunnel mode.
-type Linear struct {
-	ClientID  string   `toml:"client_id"`
-	Token     string   `toml:"token"`
-	Actor     string   `toml:"actor"`
-	Scopes    []string `toml:"scopes"`
-	Callback  string   `toml:"callback"`
-	MCP       string   `toml:"mcp"`
-	API       string   `toml:"api"`
-	Authorize string   `toml:"authorize"`
-	// TokenURL, RevokeURL and Resource name a standard OAuth server, such as the one of Linear's MCP server. Without
-	// them, Munikey uses the OAuth app endpoints of Linear's API.
-	TokenURL   string   `toml:"token_url"`
-	RevokeURL  string   `toml:"revoke_url"`
-	Resource   string   `toml:"resource"`
-	AllowTools []string `toml:"allow_tools"`
-	DenyTools  []string `toml:"deny_tools"`
-	AskTools   []string `toml:"ask_tools"`
-	Away       string   `toml:"away"`
+// MCP reaches one remote MCP server for the agent, such as Linear's. The broker keeps its OAuth sign-in, refreshes
+// it, applies the filter of tools, and never sends the token in tunnel mode. The sign-in comes from the connection
+// of the same name (munikey connect mcp URL), or from an OAuth client of the person's own.
+type MCP struct {
+	Name       string            `toml:"-"`
+	URL        string            `toml:"url"`
+	ClientID   string            `toml:"client_id"`
+	Token      string            `toml:"token"`
+	Scopes     []string          `toml:"scopes"`
+	Callback   string            `toml:"callback"`
+	Authorize  string            `toml:"authorize"`
+	TokenURL   string            `toml:"token_url"`
+	RevokeURL  string            `toml:"revoke_url"`
+	Resource   string            `toml:"resource"`
+	Params     map[string]string `toml:"authorize_params"`
+	AllowTools []string          `toml:"allow_tools"`
+	DenyTools  []string          `toml:"deny_tools"`
+	AskTools   []string          `toml:"ask_tools"`
+	Away       string            `toml:"away"`
+	// The older keys of [profiles.NAME.linear], for an OAuth app of Linear's API.
+	OldMCP   string `toml:"mcp"`
+	OldAPI   string `toml:"api"`
+	OldActor string `toml:"actor"`
 }
+
+// Title is the name that a person reads: Linear for linear, and the name itself for each other server.
+func (m *MCP) Title() string {
+	if m.Name == "linear" {
+		return "Linear"
+	}
+	return m.Name
+}
+
+// LinearMCP is the address of Linear's MCP server.
+const LinearMCP = "https://mcp.linear.app/mcp"
 
 // Duration reads "24h" or "90m" from the file.
 type Duration struct{ time.Duration }
@@ -193,7 +209,7 @@ func DefaultPath() string {
 }
 
 // ErrNoProfiles says that the person connected no account and wrote no file yet.
-var ErrNoProfiles = errors.New("no profiles yet: run munikey connect github, or munikey connect linear")
+var ErrNoProfiles = errors.New("no profiles yet: run munikey connect github, or munikey connect mcp URL")
 
 // Load reads and checks the file, with the connections beside it. A person who connected accounts needs no file.
 func Load(file string) (*Config, error) {
@@ -274,6 +290,15 @@ func (c *Config) check() error {
 	}
 	for name, p := range c.Profiles {
 		p.Name = name
+		if err := p.aliases(); err != nil {
+			return fmt.Errorf("profile %s: %w", name, err)
+		}
+		for mcpName, m := range p.MCP {
+			if m == nil {
+				p.MCP[mcpName] = &MCP{}
+			}
+			p.MCP[mcpName].Name = mcpName
+		}
 		p.connect(c.Connections)
 		if err := p.check(); err != nil {
 			return fmt.Errorf("profile %s: %w", name, err)
@@ -286,8 +311,8 @@ func (p *Profile) check() error {
 	if p.MaxGrant.Duration == 0 {
 		p.MaxGrant.Duration = DefaultMaxGrant
 	}
-	if p.GitHub == nil && p.Linear == nil && len(p.Secrets) == 0 {
-		return fmt.Errorf("it gives nothing: add github, linear or secrets")
+	if p.GitHub == nil && len(p.MCP) == 0 && len(p.Secrets) == 0 {
+		return fmt.Errorf("it gives nothing: add github, mcp or secrets")
 	}
 	if g := p.GitHub; g != nil {
 		if g.API == "" {
@@ -314,43 +339,12 @@ func (p *Profile) check() error {
 			return fmt.Errorf("github: name the repositories that the profile gives")
 		}
 	}
-	if l := p.Linear; l != nil {
-		if l.ClientID == "" || l.Token == "" {
-			return fmt.Errorf("linear: run munikey connect linear, or give client_id and token")
-		}
-		if l.Actor == "" {
-			l.Actor = "app"
-		}
-		if l.Actor != "app" && l.Actor != "user" {
-			return fmt.Errorf("linear: actor is app or user")
-		}
-		if len(l.Scopes) == 0 {
-			l.Scopes = []string{"read", "issues:create", "comments:create"}
-		}
-		if l.Callback == "" {
-			l.Callback = "http://127.0.0.1:8721/callback"
-		}
-		if l.MCP == "" {
-			l.MCP = "https://mcp.linear.app/mcp"
-		}
-		if l.API == "" {
-			l.API = "https://api.linear.app"
-		}
-		if l.Authorize == "" {
-			l.Authorize = "https://linear.app/oauth/authorize"
-		}
-		if l.Away == "" {
-			l.Away = AwayTunnel
-		}
-		if err := checkAway(l.Away); err != nil {
-			return fmt.Errorf("linear: %w", err)
-		}
-		for _, pattern := range slices.Concat(l.AllowTools, l.DenyTools, l.AskTools) {
-			if _, err := path.Match(pattern, ""); err != nil {
-				return fmt.Errorf("linear: bad tool pattern %q", pattern)
-			}
+	for _, name := range p.MCPNames() {
+		if err := p.MCP[name].check(); err != nil {
+			return fmt.Errorf("mcp %s: %w", name, err)
 		}
 	}
+
 	for name := range p.Secrets {
 		if !envName(name) {
 			return fmt.Errorf("secret %q is not an environment variable name", name)
@@ -368,6 +362,103 @@ func (p *Profile) check() error {
 		}
 	}
 	return nil
+}
+
+// aliases reads [profiles.NAME.linear] as mcp.linear. Its client_id names an OAuth app of Linear's API, which acts
+// as an app user unless actor says user.
+func (p *Profile) aliases() error {
+	if p.Linear == nil {
+		return nil
+	}
+	if p.MCP["linear"] != nil {
+		return fmt.Errorf("give linear or mcp.linear, not both")
+	}
+	l := p.Linear
+	if l.URL == "" {
+		l.URL = l.OldMCP
+	}
+	if l.URL == "" {
+		l.URL = LinearMCP
+	}
+	if l.ClientID != "" && l.TokenURL == "" && l.Resource == "" {
+		api := strings.TrimRight(l.OldAPI, "/")
+		if api == "" {
+			api = "https://api.linear.app"
+		}
+		l.TokenURL, l.RevokeURL = api+"/oauth/token", api+"/oauth/revoke"
+		if l.Authorize == "" {
+			l.Authorize = "https://linear.app/oauth/authorize"
+		}
+		actor := l.OldActor
+		if actor == "" {
+			actor = "app"
+		}
+		if actor != "app" && actor != "user" {
+			return fmt.Errorf("linear: actor is app or user")
+		}
+		if l.Params == nil {
+			l.Params = map[string]string{}
+		}
+		l.Params["actor"], l.Params["prompt"] = actor, "consent"
+		if len(l.Scopes) == 0 {
+			l.Scopes = []string{"read", "issues:create", "comments:create"}
+		}
+	}
+	if p.MCP == nil {
+		p.MCP = map[string]*MCP{}
+	}
+	p.MCP["linear"], p.Linear = l, nil
+	return nil
+}
+
+// MCPNames lists the MCP servers of the profile in order.
+func (p *Profile) MCPNames() []string {
+	names := make([]string, 0, len(p.MCP))
+	for name := range p.MCP {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func (m *MCP) check() error {
+	if !MCPName(m.Name) {
+		return fmt.Errorf("the name must be lowercase letters, digits and dashes")
+	}
+	if m.ClientID == "" || m.Token == "" {
+		return fmt.Errorf("run munikey connect mcp URL --name %s, or give client_id and token", m.Name)
+	}
+	if m.URL == "" || m.Authorize == "" || m.TokenURL == "" {
+		return fmt.Errorf("give url, authorize and token_url, or run munikey connect")
+	}
+	if m.Callback == "" {
+		m.Callback = "http://127.0.0.1:8721/callback"
+	}
+	if m.Away == "" {
+		m.Away = AwayTunnel
+	}
+	if err := checkAway(m.Away); err != nil {
+		return err
+	}
+	for _, pattern := range slices.Concat(m.AllowTools, m.DenyTools, m.AskTools) {
+		if _, err := path.Match(pattern, ""); err != nil {
+			return fmt.Errorf("bad tool pattern %q", pattern)
+		}
+	}
+	return nil
+}
+
+// MCPName says whether a name can name an MCP server: it becomes a path and a key of the configuration of an agent.
+func MCPName(name string) bool {
+	if name == "" || len(name) > 32 || strings.HasPrefix(name, "-") {
+		return false
+	}
+	for _, r := range name {
+		if !(r == '-' || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')) {
+			return false
+		}
+	}
+	return true
 }
 
 func (p *Profile) checkRule(rule HTTPRule) error {
@@ -436,6 +527,14 @@ func (g *GitHub) RepositoryNames() []string {
 	return names
 }
 
+// Detail says who the agent acts as on the server.
+func (m *MCP) Detail() string {
+	if m.Params["actor"] == "app" {
+		return "as the app user"
+	}
+	return "as you"
+}
+
 // RepositoryText names the repositories of the profile, or says that it gives each repository of the installation.
 func (g *GitHub) RepositoryText() string {
 	if len(g.Repositories) > 0 {
@@ -453,6 +552,7 @@ func (g *GitHub) RepositoryText() string {
 // ServiceView describes what a profile gives for one service, for the approval panel and the app.
 type ServiceView struct {
 	Kind   string   `json:"kind"`
+	Name   string   `json:"name,omitempty"`
 	Title  string   `json:"title"`
 	Detail string   `json:"detail,omitempty"`
 	Rights []string `json:"rights,omitempty"`
@@ -477,13 +577,17 @@ func (p *Profile) Services() []ServiceView {
 		}
 		views = append(views, view)
 	}
-	if l := p.Linear; l != nil {
-		view := ServiceView{Kind: "linear", Title: "Linear", Detail: "as the " + l.Actor, Rights: append([]string{}, l.Scopes...), Away: l.Away}
-		if len(l.DenyTools) > 0 {
-			view.Rights = append(view.Rights, "no tools "+strings.Join(l.DenyTools, ", "))
+	for _, name := range p.MCPNames() {
+		m := p.MCP[name]
+		view := ServiceView{Kind: "mcp", Name: name, Title: m.Title(), Detail: m.Detail(), Rights: append([]string{}, m.Scopes...), Away: m.Away}
+		if len(m.AllowTools) > 0 {
+			view.Rights = append(view.Rights, "only the tools "+strings.Join(m.AllowTools, ", "))
 		}
-		if len(l.AskTools) > 0 {
-			view.Rights = append(view.Rights, "asks before "+strings.Join(l.AskTools, ", "))
+		if len(m.DenyTools) > 0 {
+			view.Rights = append(view.Rights, "no tools "+strings.Join(m.DenyTools, ", "))
+		}
+		if len(m.AskTools) > 0 {
+			view.Rights = append(view.Rights, "asks before "+strings.Join(m.AskTools, ", "))
 		}
 		views = append(views, view)
 	}
@@ -529,8 +633,9 @@ func (p *Profile) Summary() string {
 			parts = append(parts, fmt.Sprintf("GitHub %s (%s)", g.RepositoryText(), strings.Join(perms, ", ")))
 		}
 	}
-	if l := p.Linear; l != nil {
-		parts = append(parts, fmt.Sprintf("Linear as %s (%s)", l.Actor, strings.Join(l.Scopes, ", ")))
+	for _, name := range p.MCPNames() {
+		m := p.MCP[name]
+		parts = append(parts, fmt.Sprintf("%s %s (%s)", m.Title(), m.Detail(), strings.Join(m.Scopes, ", ")))
 	}
 	if len(p.Secrets) > 0 {
 		names := make([]string, 0, len(p.Secrets))

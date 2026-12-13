@@ -1,6 +1,6 @@
-// Package linear keeps a Linear OAuth token set: it signs in once with PKCE, refreshes the access token, and saves
-// each new refresh token, because Linear rotates it on each refresh.
-package linear
+// Package oauth keeps the OAuth token set of a remote MCP server, such as Linear's: it signs in once with PKCE,
+// refreshes the access token, and saves each new refresh token, because a server such as Linear rotates it.
+package oauth
 
 import (
 	"context"
@@ -27,57 +27,53 @@ type TokenSet struct {
 	Scope        string    `json:"scope,omitempty"`
 }
 
-// OAuth is the client of Linear's OAuth endpoints: the ones of an OAuth app of Linear's API, or the standard ones of
-// Linear's MCP server, which a client registers itself for. TokenURL and Resource select the standard ones.
-type OAuth struct {
+// Client is the OAuth client of one server. A server with a Resource is a standard OAuth 2.1 server, such as the one of
+// an MCP server, which takes the resource and scopes separated by spaces. Without it, Client speaks to an OAuth app
+// of Linear's API, which takes scopes separated by commas.
+type Client struct {
 	ClientID  string
-	API       string // https://api.linear.app
-	Authorize string // https://linear.app/oauth/authorize
-	TokenURL  string // https://mcp.linear.app/token
+	Authorize string
+	TokenURL  string
 	RevokeURL string
-	Resource  string // https://mcp.linear.app/mcp
-	HTTP      *http.Client
-	Now       func() time.Time
+	Resource  string
+	// Params go to the page of the sign-in, such as actor=app, with which a Linear OAuth app acts as an app user.
+	Params map[string]string
+	HTTP   *http.Client
+	Now    func() time.Time
 }
 
-// Standard says that the server is a standard OAuth 2.1 server, such as the one of Linear's MCP server.
-func (o *OAuth) Standard() bool { return o.Resource != "" }
-
-func NewOAuth(clientID, api, authorize string) *OAuth {
-	return &OAuth{ClientID: clientID, API: strings.TrimRight(api, "/"), Authorize: authorize,
+func New(clientID, authorize, tokenURL, revokeURL, resource string) *Client {
+	return &Client{ClientID: clientID, Authorize: authorize, TokenURL: tokenURL, RevokeURL: revokeURL, Resource: resource,
 		HTTP: &http.Client{Timeout: 30 * time.Second}, Now: time.Now}
 }
 
-// AuthorizeURL is the page where the person approves the app.
-func (o *OAuth) AuthorizeURL(redirect string, scopes []string, actor, state, challenge string) string {
-	if o.Standard() {
-		return o.Authorize + "?" + url.Values{
-			"client_id":             {o.ClientID},
-			"redirect_uri":          {redirect},
-			"response_type":         {"code"},
-			"scope":                 {strings.Join(scopes, " ")},
-			"state":                 {state},
-			"resource":              {o.Resource},
-			"code_challenge":        {challenge},
-			"code_challenge_method": {"S256"},
-		}.Encode()
-	}
+// Standard says that the server is a standard OAuth 2.1 server.
+func (o *Client) Standard() bool { return o.Resource != "" }
+
+// AuthorizeURL is the page where the person approves the client.
+func (o *Client) AuthorizeURL(redirect string, scopes []string, state, challenge string) string {
 	query := url.Values{
 		"client_id":             {o.ClientID},
 		"redirect_uri":          {redirect},
 		"response_type":         {"code"},
-		"scope":                 {strings.Join(scopes, ",")},
 		"state":                 {state},
-		"actor":                 {actor},
-		"prompt":                {"consent"},
 		"code_challenge":        {challenge},
 		"code_challenge_method": {"S256"},
+	}
+	if o.Standard() {
+		query.Set("scope", strings.Join(scopes, " "))
+		query.Set("resource", o.Resource)
+	} else {
+		query.Set("scope", strings.Join(scopes, ","))
+	}
+	for key, value := range o.Params {
+		query.Set(key, value)
 	}
 	return o.Authorize + "?" + query.Encode()
 }
 
 // Exchange trades the code of the callback for a token set.
-func (o *OAuth) Exchange(ctx context.Context, code, redirect, verifier string) (TokenSet, error) {
+func (o *Client) Exchange(ctx context.Context, code, redirect, verifier string) (TokenSet, error) {
 	return o.token(ctx, url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},
@@ -88,20 +84,20 @@ func (o *OAuth) Exchange(ctx context.Context, code, redirect, verifier string) (
 }
 
 // Refresh gets a new token set. The old refresh token stops working, so the caller must save the new one.
-func (o *OAuth) Refresh(ctx context.Context, refresh string) (TokenSet, error) {
+func (o *Client) Refresh(ctx context.Context, refresh string) (TokenSet, error) {
 	return o.token(ctx, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {o.ClientID}})
 }
 
 // Revoke ends a token at Linear.
-func (o *OAuth) Revoke(ctx context.Context, token string) error {
-	endpoint, form := o.API+"/oauth/revoke", url.Values{"token": {token}}
-	if o.RevokeURL != "" {
-		endpoint = o.RevokeURL
+func (o *Client) Revoke(ctx context.Context, token string) error {
+	if o.RevokeURL == "" {
+		return errors.New("oauth: the server has no revocation endpoint")
 	}
+	form := url.Values{"token": {token}}
 	if o.Standard() {
 		form.Set("client_id", o.ClientID)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, o.RevokeURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return err
 	}
@@ -112,20 +108,16 @@ func (o *OAuth) Revoke(ctx context.Context, token string) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("linear: revoke answered %d", resp.StatusCode)
+		return fmt.Errorf("oauth: revoke answered %d", resp.StatusCode)
 	}
 	return nil
 }
 
-func (o *OAuth) token(ctx context.Context, form url.Values) (TokenSet, error) {
-	endpoint := o.API + "/oauth/token"
-	if o.TokenURL != "" {
-		endpoint = o.TokenURL
-	}
+func (o *Client) token(ctx context.Context, form url.Values) (TokenSet, error) {
 	if o.Resource != "" {
 		form.Set("resource", o.Resource)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, o.TokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return TokenSet{}, err
 	}
@@ -142,7 +134,7 @@ func (o *OAuth) token(ctx context.Context, form url.Values) (TokenSet, error) {
 			Description string `json:"error_description"`
 		}
 		_ = json.Unmarshal(data, &problem)
-		return TokenSet{}, fmt.Errorf("linear: the token request answered %d: %s %s", resp.StatusCode, problem.Error, problem.Description)
+		return TokenSet{}, fmt.Errorf("oauth: the token request answered %d: %s %s", resp.StatusCode, problem.Error, problem.Description)
 	}
 	var body struct {
 		AccessToken  string          `json:"access_token"`
@@ -151,10 +143,10 @@ func (o *OAuth) token(ctx context.Context, form url.Values) (TokenSet, error) {
 		Scope        json.RawMessage `json:"scope"`
 	}
 	if err := json.Unmarshal(data, &body); err != nil {
-		return TokenSet{}, fmt.Errorf("linear: read the token answer: %w", err)
+		return TokenSet{}, fmt.Errorf("oauth: read the token answer: %w", err)
 	}
 	if body.AccessToken == "" {
-		return TokenSet{}, errors.New("linear: the token answer has no access token")
+		return TokenSet{}, errors.New("oauth: the token answer has no access token")
 	}
 	return TokenSet{
 		AccessToken:  body.AccessToken,
@@ -164,7 +156,7 @@ func (o *OAuth) token(ctx context.Context, form url.Values) (TokenSet, error) {
 	}, nil
 }
 
-// Linear answers the scope as text, or as a list for apps made before December 2023.
+// A server answers the scope as text. Linear answers a list for its apps made before December 2023.
 func scopeText(raw json.RawMessage) string {
 	var text string
 	if json.Unmarshal(raw, &text) == nil {
@@ -178,16 +170,16 @@ func scopeText(raw json.RawMessage) string {
 }
 
 // Login runs the PKCE flow: it serves the callback on the address of redirect, opens the approval page, and waits.
-func (o *OAuth) Login(ctx context.Context, redirect string, scopes []string, actor string, open func(string) error) (TokenSet, error) {
+func (o *Client) Login(ctx context.Context, redirect string, scopes []string, open func(string) error) (TokenSet, error) {
 	target, err := url.Parse(redirect)
 	if err != nil || target.Scheme != "http" || target.Host == "" {
-		return TokenSet{}, fmt.Errorf("linear: the callback %q must be an http address on this machine", redirect)
+		return TokenSet{}, fmt.Errorf("oauth: the callback %q must be an http address on this machine", redirect)
 	}
 	verifier, challenge := pkce()
 	state := random(16)
 	listener, err := net.Listen("tcp", target.Host)
 	if err != nil {
-		return TokenSet{}, fmt.Errorf("linear: listen for the callback: %w", err)
+		return TokenSet{}, fmt.Errorf("oauth: listen for the callback: %w", err)
 	}
 	result := make(chan TokenSet, 1)
 	failure := make(chan error, 1)
@@ -202,8 +194,8 @@ func (o *OAuth) Login(ctx context.Context, redirect string, scopes []string, act
 			return
 		}
 		if msg := query.Get("error"); msg != "" {
-			http.Error(w, "Linear refused: "+msg, http.StatusBadRequest)
-			failure <- fmt.Errorf("linear refused the sign-in: %s", msg)
+			http.Error(w, "The server refused: "+msg, http.StatusBadRequest)
+			failure <- fmt.Errorf("oauth: the server refused the sign-in: %s", msg)
 			return
 		}
 		set, err := o.Exchange(r.Context(), query.Get("code"), redirect, verifier)
@@ -212,12 +204,12 @@ func (o *OAuth) Login(ctx context.Context, redirect string, scopes []string, act
 			failure <- err
 			return
 		}
-		_, _ = io.WriteString(w, "Munikey is signed in to Linear. You can close this tab.\n")
+		_, _ = io.WriteString(w, "Munikey is signed in. You can close this tab.\n")
 		result <- set
 	})}
 	go func() { _ = server.Serve(listener) }()
 	defer func() { _ = server.Close() }()
-	if err := open(o.AuthorizeURL(redirect, scopes, actor, state, challenge)); err != nil {
+	if err := open(o.AuthorizeURL(redirect, scopes, state, challenge)); err != nil {
 		return TokenSet{}, err
 	}
 	select {
@@ -250,7 +242,7 @@ type Store interface {
 
 // Tokens gives a fresh access token, and refreshes it once at a time, because a refresh rotates the refresh token.
 type Tokens struct {
-	OAuth *OAuth
+	OAuth *Client
 	Store Store
 
 	mu  sync.Mutex
@@ -264,7 +256,7 @@ func (t *Tokens) Access(ctx context.Context) (TokenSet, error) {
 	if t.set == nil {
 		set, err := t.Store.Load(ctx)
 		if err != nil {
-			return TokenSet{}, fmt.Errorf("linear: no saved sign-in (run `munikey login linear`): %w", err)
+			return TokenSet{}, fmt.Errorf("oauth: no saved sign-in (run munikey connect again): %w", err)
 		}
 		t.set = &set
 	}
@@ -290,7 +282,7 @@ func (t *Tokens) Renew(ctx context.Context) (TokenSet, error) {
 
 func (t *Tokens) refresh(ctx context.Context) (TokenSet, error) {
 	if t.set.RefreshToken == "" {
-		return TokenSet{}, errors.New("linear: the saved sign-in has no refresh token: run `munikey login linear` again")
+		return TokenSet{}, errors.New("oauth: the saved sign-in has no refresh token: run munikey connect again")
 	}
 	fresh, err := t.OAuth.Refresh(ctx, t.set.RefreshToken)
 	if err != nil {
@@ -300,7 +292,7 @@ func (t *Tokens) refresh(ctx context.Context) (TokenSet, error) {
 		fresh.RefreshToken = t.set.RefreshToken
 	}
 	if err := t.Store.Save(ctx, fresh); err != nil {
-		return TokenSet{}, fmt.Errorf("linear: save the new refresh token: %w", err)
+		return TokenSet{}, fmt.Errorf("oauth: save the new refresh token: %w", err)
 	}
 	t.set = &fresh
 	return fresh, nil
