@@ -291,5 +291,12 @@ final class BrokerModel {
         connections = sample.connections
         approvals = sample.approvals
         profileEdits = sample.profileEdits
+        // This preview shows the first question in the real panel, as a question of the service does.
+        if Preview.kind == "approval-panel" {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                panel.update()
+            }
+        }
     }
 }

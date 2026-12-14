@@ -1,3 +1,4 @@
+import AppKit
 import LocalAuthentication
 import SwiftUI
 
@@ -67,8 +68,12 @@ final class TouchIDCheck {
     }
 
     /// What the row of the check says: the action while the sensor waits, and the problem when the sensor stopped.
-    func title(armed: String, passed: String) -> String {
-        switch state {
+    /// macOS pauses the sensor while the app is not active, and a click on its window activates it.
+    func title(armed: String, passed: String, appActive: Bool) -> String {
+        if isWaiting, !appActive {
+            return String(localized: "Click Here to Use Touch ID")
+        }
+        return switch state {
         case .idle, .armed: armed
         case .retry: String(localized: "Not Recognized. Touch Again.")
         case .taken: String(localized: "Another App Uses Touch ID")
@@ -139,5 +144,13 @@ struct TouchIDFallbackButton: View {
         default:
             EmptyView()
         }
+    }
+}
+
+extension View {
+    /// Keeps a binding equal to the active state of the app, which the sensor of a Touch ID check needs.
+    func trackingAppActivity(_ active: Binding<Bool>) -> some View {
+        onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in active.wrappedValue = true }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in active.wrappedValue = false }
     }
 }

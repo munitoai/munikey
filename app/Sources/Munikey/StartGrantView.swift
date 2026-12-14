@@ -17,6 +17,9 @@ struct StartGrantView: View {
     @ViewState private var failure: String?
     /// The Touch ID check after a click on Start Grant. The form waits while it runs.
     @ViewState private var check: TouchIDCheck?
+    /// A preview starts a grant for all sandboxes at once, as a click on Start Grant does.
+    var startNow = false
+    @ViewState private var active = NSApp.isActive
 
     private var profile: Profile? { model.profiles.first { $0.name == profileName } }
 
@@ -56,11 +59,16 @@ struct StartGrantView: View {
                 profileName = first.name
                 seconds = first.defaultSeconds
             }
+            if startNow {
+                scope = .all
+                start()
+            }
         }
         .onChange(of: profileName) {
             if let profile { seconds = profile.defaultSeconds }
         }
         .onDisappear { check?.stop() }
+        .trackingAppActivity($active)
     }
 
     private var form: some View {
@@ -120,7 +128,7 @@ struct StartGrantView: View {
             HStack(spacing: 12) {
                 if let check {
                     TouchIDGlyph(check: check)
-                    Text(check.title(armed: String(localized: "Touch ID to Start"), passed: progress))
+                    Text(check.title(armed: String(localized: "Touch ID to Start"), passed: progress, appActive: active))
                         .font(.headline)
                         .fixedSize(horizontal: false, vertical: true)
                 } else if working {

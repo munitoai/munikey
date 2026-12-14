@@ -11,6 +11,8 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
     private unowned let model: BrokerModel
     private var panel: NSPanel?
     private var shownID: String?
+    /// The app that had the keyboard before the panel. It gets the keyboard back after the answer.
+    private var previous: NSRunningApplication?
 
     init(model: BrokerModel) {
         self.model = model
@@ -26,8 +28,13 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
     }
 
     private func show(_ approval: Approval) {
-        let hosting = NSHostingController(rootView: ApprovalView(approval: approval).environment(model))
-        hosting.sizingOptions = [.preferredContentSize]
+        let view = ApprovalView(approval: approval)
+            .environment(model)
+            .onGeometryChange(for: CGSize.self, of: { $0.size }) { [weak self] size in self?.resize(to: size) }
+        let hosting = NSHostingController(rootView: view)
+        // The panel takes its size from the layout of SwiftUI, by hand. With sizingOptions, the Touch ID glyph changes
+        // the constraints of the window on each layout, and AppKit stops the app after too many passes.
+        hosting.sizingOptions = []
         let panel = self.panel ?? makePanel()
         panel.contentViewController = hosting
         panel.title = approval.isGrant ? String(localized: "Approve Grant") : String(localized: "Allow Tool Call")
@@ -36,17 +43,34 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         hosting.view.layoutSubtreeIfNeeded()
         panel.setContentSize(hosting.view.fittingSize)
         panel.center()
-        // The app is usually not active, and only this call brings a window of an inactive app to the front.
+        // The Touch ID glyph waits for a touch only while the app is active: macOS pauses the sensor for an app in
+        // the background, so that no hidden app collects a touch. The app is usually not active.
+        if previous == nil, let front = NSWorkspace.shared.frontmostApplication, front != .current {
+            previous = front
+        }
+        // macOS 26 declines the cooperative NSApp.activate() of an app in the background, and accepts this older
+        // call. A question for Touch ID comes to the front, as the system window of Touch ID does.
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        // Only this call brings a window of an inactive app to the front, when macOS declines the activation.
         panel.orderFrontRegardless()
-        panel.makeKey()
         log.info("Shows the question \(approval.id, privacy: .public) of kind \(approval.kind, privacy: .public)")
     }
 
+    /// Keeps the top edge of the panel in place when its content grows or shrinks.
+    private func resize(to size: CGSize) {
+        guard let panel, size.width > 0, size.height > 0, panel.contentLayoutRect.size != size else { return }
+        let target = panel.frameRect(forContentRect: NSRect(origin: .zero, size: size))
+        var frame = panel.frame
+        frame.origin.y += frame.height - target.height
+        frame.size = target.size
+        panel.setFrame(frame, display: true)
+    }
+
     private func makePanel() -> NSPanel {
-        // A panel that does not activate the app takes the keyboard at once, so Return and Esc answer the question
-        // even while another app is in front.
+        // A click on the panel activates the app, so the Touch ID glyph works again after the person clicked away.
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 320),
-                            styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
+                            styleMask: [.titled, .closable, .fullSizeContentView],
                             backing: .buffered, defer: false)
         panel.becomesKeyOnlyIfNeeded = false
         panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
@@ -69,6 +93,13 @@ final class ApprovalPanelController: NSObject, NSWindowDelegate {
         // A hidden panel keeps its view, and the view keeps its Touch ID check. Without the view, the check stops.
         panel?.contentViewController = nil
         shownID = nil
+        // The keyboard goes back to the app that had it, unless the person moved to another app or to a window of
+        // Munikey.
+        if let previous, NSApp.isActive, !NSApp.windows.contains(where: { DockPresence.isAppWindow($0) && $0.isVisible }) {
+            NSApp.yieldActivation(to: previous)
+            previous.activate(from: .current, options: [])
+        }
+        previous = nil
     }
 
     /// Closing the panel denies its question.
@@ -88,6 +119,8 @@ struct ApprovalView: View {
     @ViewState private var check: TouchIDCheck
     @ViewState private var working = false
     @ViewState private var failure: String?
+    /// macOS pauses the sensor while the app is not active, and a click on the panel activates it.
+    @ViewState private var active = NSApp.isActive
 
     init(approval: Approval, check: TouchIDCheck = TouchIDCheck()) {
         self.approval = approval
@@ -148,6 +181,7 @@ struct ApprovalView: View {
             if TouchIDCheck.isAvailable, check.state == .idle { await checkTouchID() }
         }
         .onDisappear { check.stop() }
+        .trackingAppActivity($active)
     }
 
     /// The glyph of the sensor, what a touch does, and Deny. A second button shows when the sensor stops.
@@ -211,9 +245,11 @@ struct ApprovalView: View {
     }
 
     private var touchTitle: String {
-        approval.isGrant
-            ? check.title(armed: String(localized: "Touch ID to Approve"), passed: String(localized: "Approved"))
-            : check.title(armed: String(localized: "Touch ID to Allow"), passed: String(localized: "Allowed"))
+        // A design preview starts in the background, and shows the title of an active app.
+        let appActive = active || model.isPreview
+        return approval.isGrant
+            ? check.title(armed: String(localized: "Touch ID to Approve"), passed: String(localized: "Approved"), appActive: appActive)
+            : check.title(armed: String(localized: "Touch ID to Allow"), passed: String(localized: "Allowed"), appActive: appActive)
     }
 
     /// Arms the sensor, and approves when the finger matches.
