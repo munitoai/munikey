@@ -1,4 +1,3 @@
-import AppKit
 import LocalAuthentication
 import SwiftUI
 
@@ -68,9 +67,10 @@ final class TouchIDCheck {
     }
 
     /// What the row of the check says: the action while the sensor waits, and the problem when the sensor stopped.
-    /// macOS pauses the sensor while the app is not active, and a click on its window activates it.
-    func title(armed: String, passed: String, appActive: Bool) -> String {
-        if isWaiting, !appActive {
+    /// macOS pauses the sensor while its window is not the key window of the active app, and a click on the window
+    /// makes it key.
+    func title(armed: String, passed: String, windowKey: Bool) -> String {
+        if isWaiting, !windowKey {
             return String(localized: "Click Here to Use Touch ID")
         }
         return switch state {
@@ -105,6 +105,8 @@ final class TouchIDCheck {
 /// at other times. Each window can show only one of them.
 struct TouchIDGlyph: View {
     let check: TouchIDCheck
+    /// The size of a service icon, so the glyph lines up with the rows above it.
+    var size: CGFloat = 28
 
     var body: some View {
         ZStack {
@@ -113,12 +115,12 @@ struct TouchIDGlyph: View {
                 .opacity(check.isWaiting ? 1 : 0)
             if !check.isWaiting {
                 Image(systemName: check.state == .passed ? "checkmark.circle.fill" : "touchid")
-                    .font(.system(size: 26, weight: .light))
+                    .font(.system(size: size - 4, weight: .light))
                     .foregroundStyle(check.state == .passed ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
                     .contentTransition(.symbolEffect(.replace))
             }
         }
-        .frame(width: 32, height: 32)
+        .frame(width: size, height: size)
         .accessibilityElement()
         .accessibilityLabel(Text("Touch ID"))
     }
@@ -144,13 +146,5 @@ struct TouchIDFallbackButton: View {
         default:
             EmptyView()
         }
-    }
-}
-
-extension View {
-    /// Keeps a binding equal to the active state of the app, which the sensor of a Touch ID check needs.
-    func trackingAppActivity(_ active: Binding<Bool>) -> some View {
-        onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in active.wrappedValue = true }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in active.wrappedValue = false }
     }
 }

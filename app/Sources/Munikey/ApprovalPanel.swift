@@ -119,8 +119,11 @@ struct ApprovalView: View {
     @ViewState private var check: TouchIDCheck
     @ViewState private var working = false
     @ViewState private var failure: String?
-    /// macOS pauses the sensor while the app is not active, and a click on the panel activates it.
-    @ViewState private var active = NSApp.isActive
+    /// macOS pauses the sensor while the panel is not the key window of the active app.
+    @Environment(\.controlActiveState) private var windowState
+
+    /// The inset of the service rows in their box, which the row of Touch ID keeps too.
+    static let inset: CGFloat = 14
 
     init(approval: Approval, check: TouchIDCheck = TouchIDCheck()) {
         self.approval = approval
@@ -156,7 +159,7 @@ struct ApprovalView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(services, id: \.self) { ServiceRow(service: $0) }
                 }
-                .padding(14)
+                .padding(ApprovalView.inset)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(.fill.quinary, in: .rect(cornerRadius: 18, style: .continuous))
             }
@@ -181,14 +184,15 @@ struct ApprovalView: View {
             if TouchIDCheck.isAvailable, check.state == .idle { await checkTouchID() }
         }
         .onDisappear { check.stop() }
-        .trackingAppActivity($active)
     }
 
-    /// The glyph of the sensor, what a touch does, and Deny. A second button shows when the sensor stops.
+    /// The glyph of the sensor, what a touch does, and Deny. A second button shows when the sensor stops. The row
+    /// has the grid of the service rows above it: the glyph under their icons, the title under their titles, and Deny
+    /// under their badges.
     private var touchActions: some View {
         HStack(spacing: 12) {
             TouchIDGlyph(check: check)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(touchTitle)
                     .font(.headline)
                 Countdown(expires: approval.expires)
@@ -211,6 +215,7 @@ struct ApprovalView: View {
                 .controlSize(.large)
             }
         }
+        .padding(.horizontal, ApprovalView.inset)
         .disabled(working)
     }
 
@@ -245,11 +250,10 @@ struct ApprovalView: View {
     }
 
     private var touchTitle: String {
-        // A design preview starts in the background, and shows the title of an active app.
-        let appActive = active || model.isPreview
+        let key = windowState == .key
         return approval.isGrant
-            ? check.title(armed: String(localized: "Touch ID to Approve"), passed: String(localized: "Approved"), appActive: appActive)
-            : check.title(armed: String(localized: "Touch ID to Allow"), passed: String(localized: "Allowed"), appActive: appActive)
+            ? check.title(armed: String(localized: "Touch ID to Approve"), passed: String(localized: "Approved"), windowKey: key)
+            : check.title(armed: String(localized: "Touch ID to Allow"), passed: String(localized: "Allowed"), windowKey: key)
     }
 
     /// Arms the sensor, and approves when the finger matches.
