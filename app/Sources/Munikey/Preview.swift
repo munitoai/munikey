@@ -22,6 +22,8 @@ struct PreviewHost: View {
             MenuContent()
         case "approval":
             if let approval = model.approvals.first { ApprovalView(approval: approval) }
+        case "approval-panel":
+            Text("The question shows in its own panel.").padding()
         case "approval-all":
             if let approval = model.approvals.last { ApprovalView(approval: approval) }
         case "approval-taken":
@@ -30,6 +32,8 @@ struct PreviewHost: View {
             if let approval = model.approvals.first { ApprovalView(approval: approval, check: TouchIDCheck(state: .lockedOut)) }
         case "start":
             StartGrantView()
+        case "start-touch":
+            StartGrantView(startNow: true)
         case "general":
             GeneralSettings().frame(width: 660, height: 520)
         case "connections":
