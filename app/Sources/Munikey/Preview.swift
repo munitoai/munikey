@@ -1,10 +1,31 @@
+import AppKit
 import Foundation
 import MunikeyKit
 import SwiftUI
 
 /// The preview of the design: MUNIKEY_PREVIEW names one surface, which opens in a window with sample data.
+/// MUNIKEY_APPEARANCE, light or dark, draws it in that appearance, for screenshots.
 enum Preview {
     static let kind = ProcessInfo.processInfo.environment["MUNIKEY_PREVIEW"]
+
+    @MainActor
+    static func applyAppearance() {
+        switch ProcessInfo.processInfo.environment["MUNIKEY_APPEARANCE"] {
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        default: break
+        }
+    }
+
+    /// Moves each window of the preview to the screen with the most pixels per point, so a capture is sharp.
+    @MainActor
+    static func moveToSharpestScreen() {
+        guard let screen = NSScreen.screens.max(by: { $0.backingScaleFactor < $1.backingScaleFactor }) else { return }
+        for window in NSApp.windows where window.isVisible && window.screen != screen {
+            let area = screen.visibleFrame
+            window.setFrameOrigin(NSPoint(x: area.midX - window.frame.width / 2, y: area.midY - window.frame.height / 2))
+        }
+    }
 }
 
 struct PreviewHost: View {
@@ -28,6 +49,8 @@ struct PreviewHost: View {
             if let approval = model.approvals.last { ApprovalView(approval: approval) }
         case "approval-taken":
             if let approval = model.approvals.first { ApprovalView(approval: approval, check: TouchIDCheck(state: .taken)) }
+        case "approval-passed":
+            if let approval = model.approvals.first { ApprovalView(approval: approval, check: TouchIDCheck(state: .passed)) }
         case "approval-locked":
             if let approval = model.approvals.first { ApprovalView(approval: approval, check: TouchIDCheck(state: .lockedOut)) }
         case "start":

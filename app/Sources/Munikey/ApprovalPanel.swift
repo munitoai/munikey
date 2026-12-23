@@ -181,6 +181,8 @@ struct ApprovalView: View {
         .frame(width: 420)
         .task {
             // A preview can start in another state, to show it.
+            // A preview moves to the sharpest screen first, and a move stops a Touch ID check.
+            if model.isPreview { try? await Task.sleep(for: .seconds(3)) }
             if TouchIDCheck.isAvailable, check.state == .idle { await checkTouchID() }
         }
         .onDisappear { check.stop() }

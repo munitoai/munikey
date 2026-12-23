@@ -52,7 +52,7 @@ struct MunikeyApp: App {
         .defaultPosition(.center)
         .defaultLaunchBehavior(Preview.kind == nil && Installer.needsWelcome ? .presented : .suppressed)
 
-        Window("Munikey Preview", id: WindowID.preview) {
+        Window("Munikey", id: WindowID.preview) {
             PreviewHost()
                 .environment(model)
                 .environment(loginItem)
@@ -75,7 +75,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             DockPresence.start()
             if Preview.kind != nil {
+                Preview.applyAppearance()
                 NSApp.activate()
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(2.5))
+                    Preview.moveToSharpestScreen()
+                }
                 return
             }
             Task { @MainActor in

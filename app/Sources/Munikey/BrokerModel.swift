@@ -291,10 +291,11 @@ final class BrokerModel {
         connections = sample.connections
         approvals = sample.approvals
         profileEdits = sample.profileEdits
-        // This preview shows the first question in the real panel, as a question of the service does.
+        // This preview shows the first question in the real panel, as a question of the service does. The panel
+        // comes after the preview moves to the sharpest screen, because a move stops the Touch ID check.
         if Preview.kind == "approval-panel" {
             Task { @MainActor in
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: .seconds(3.5))
                 panel.update()
             }
         }
