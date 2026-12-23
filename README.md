@@ -5,8 +5,7 @@ your machine. Your credentials stay on your machine. An agent gets only the righ
 time, after one approval. Like the valet key of a car, a grant starts the car, but it does not open the trunk.
 
 It works with each sandbox provider whose SSH server forwards a remote Unix socket, and with ADEs such as Orca.
-[RFD 0011](https://github.com/munitoai/monorepo/blob/main/docs/rfd/0011-credential-broker.md) records the design and
-the alternatives that it rejected.
+[The design](docs/design.md) records why it works this way, and the alternatives that it rejected.
 
 ## How it works
 

@@ -7,7 +7,7 @@ mise install        # every tool, at its pinned version
 mise run setup      # the git hook that runs the checks of the files that you commit
 ```
 
-The app needs macOS 14 or later, and Swift 6. The Command Line Tools are enough: Xcode is not needed.
+The app needs macOS 26 or later, and Swift 6. The Command Line Tools are enough: Xcode is not needed.
 
 ## Check
 
