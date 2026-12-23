@@ -18,7 +18,7 @@ max_grant = "24h"
 app_client_id = "Iv23liExample"
 private_key = "keychain:munikey/github-app-key"
 installation_id = 42
-repositories = ["munitoai/munikey", "monorepo"]
+repositories = ["acme/api", "web"]
 permissions = { contents = "write", pull_requests = "write" }
 
 # An OAuth app of Linear's API of the person's own, which acts as an app user.
@@ -55,11 +55,11 @@ func TestAFullProfileGetsItsDefaults(t *testing.T) {
 		l.TokenURL != "https://api.linear.app/oauth/token" || l.Resource != "" || l.Detail() != "as the app user" {
 		t.Fatalf("linear defaults: %+v", l)
 	}
-	if got := p.GitHub.RepositoryNames(); strings.Join(got, ",") != "munikey,monorepo" {
+	if got := p.GitHub.RepositoryNames(); strings.Join(got, ",") != "api,web" {
 		t.Fatalf("names: %v", got)
 	}
 	summary := p.Summary()
-	for _, want := range []string{"munitoai/munikey", "contents write", "Linear as the app user", "secrets OPENAI_API_KEY"} {
+	for _, want := range []string{"acme/api", "contents write", "Linear as the app user", "secrets OPENAI_API_KEY"} {
 		if !strings.Contains(summary, want) {
 			t.Fatalf("summary %q lacks %q", summary, want)
 		}

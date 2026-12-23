@@ -65,7 +65,7 @@ struct PreviewData {
 
     init() {
         let services = """
-        [{"kind":"github","title":"GitHub","host":"github.com","detail":"munitoai/munikey, munitoai/monorepo","rights":["contents: write","pull requests: write"],"away":"lease"},
+        [{"kind":"github","title":"GitHub","host":"github.com","detail":"acme/api, acme/web","rights":["contents: write","pull requests: write"],"away":"lease"},
          {"kind":"mcp","name":"linear","title":"Linear","host":"mcp.linear.app","detail":"as you","rights":["read","write","no tools delete_*"],"away":"lease"},
          {"kind":"key","name":"OPENAI_API_KEY","title":"OpenAI","host":"api.openai.com","detail":"OPENAI_API_KEY","away":"lease","weak":true},
          {"kind":"egress","title":"Egress","detail":"api.github.com, github.com, api.openai.com","rights":["adds the credential to each request to these hosts"]}]
@@ -84,9 +84,9 @@ struct PreviewData {
         [{"name":"dev","max_seconds":86400,"default_seconds":28800,"summary":"","services":\(services)}]
         """)
         connections = Self.decode("""
-        [{"service":"github","kind":"github","host":"github.com","title":"GitHub","connected":true,"detail":"munitoai · 12 repositories",
-          "repositories":["munitoai/munikey","munitoai/monorepo","munitoai/infra","munitoai/hq"],"permissions":{"contents":"write","pull_requests":"write","issues":"write","workflows":"write","actions":"read","metadata":"read"},
-          "manage":"https://github.com/apps/munikey-munitoai/installations/new","since":"\(soon)"},
+        [{"service":"github","kind":"github","host":"github.com","title":"GitHub","connected":true,"detail":"acme · 12 repositories",
+          "repositories":["acme/api","acme/web","acme/infra","acme/docs"],"permissions":{"contents":"write","pull_requests":"write","issues":"write","workflows":"write","actions":"read","metadata":"read"},
+          "manage":"https://github.com/apps/munikey-acme/installations/new","since":"\(soon)"},
          {"service":"linear","kind":"mcp","url":"https://mcp.linear.app/mcp","host":"mcp.linear.app","title":"Linear","connected":true,
           "detail":"mcp.linear.app","since":"\(soon)"},
          {"service":"notion","kind":"mcp","url":"https://mcp.notion.com/mcp","host":"mcp.notion.com","title":"Notion","connected":true,
@@ -94,7 +94,7 @@ struct PreviewData {
          {"service":"OPENAI_API_KEY","kind":"key","host":"api.openai.com","title":"OpenAI","connected":true,"detail":"api.openai.com · OPENAI_API_KEY","since":"\(soon)"},
          {"service":"MUNITO_API_KEY","kind":"key","host":"api.munito.ai","title":"Munito","connected":false,"detail":"the key of munito login","suggestion":"munito-login"}]
         """)
-        profileEdits = Self.decode(#"[{"name":"dev","max_grant":"24h0m0s","away":"lease","egress":true,"github":{"repositories":["munitoai/munikey","munitoai/monorepo"],"permissions":{"contents":"write","pull_requests":"write"}},"mcp":{"linear":{"deny_tools":["delete_*"]}},"keys":["OPENAI_API_KEY"]}]"#)
+        profileEdits = Self.decode(#"[{"name":"dev","max_grant":"24h0m0s","away":"lease","egress":true,"github":{"repositories":["acme/api","acme/web"],"permissions":{"contents":"write","pull_requests":"write"}},"mcp":{"linear":{"deny_tools":["delete_*"]}},"keys":["OPENAI_API_KEY"]}]"#)
         approvals = Self.decode("""
         [{"id":"q1","kind":"grant","profile":"dev","target":"sbx-api","seconds":28800,"services":\(services),
           "message":"","expires":"\(question)"},
