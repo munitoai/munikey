@@ -46,8 +46,11 @@ iconutil -c icns -o "$APP/Contents/Resources/AppIcon.icns" "$WORK/AppIcon.iconse
 echo "Sign with ${IDENTITY/#-/an ad-hoc signature}"
 SIGN=(codesign --force --options runtime --sign "$IDENTITY")
 if [ "$IDENTITY" != "-" ]; then SIGN+=(--timestamp); fi
-# The parts first, then the bundle that seals them.
-for binary in "$APP"/Contents/Resources/bin/*; do "${SIGN[@]}" "$binary"; done
+# The Mach-O parts first, then the bundle that seals them. The Linux clients are resources: the seal of the bundle
+# covers them, and a signature of their own would sit in extended attributes, which a notarized bundle refuses.
+for binary in "$APP"/Contents/Resources/bin/*; do
+  if file -b "$binary" | grep -q Mach-O; then "${SIGN[@]}" "$binary"; fi
+done
 "${SIGN[@]}" "$APP"
 codesign --verify --deep --strict "$APP"
 
