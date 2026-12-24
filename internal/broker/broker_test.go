@@ -27,25 +27,40 @@ import (
 	"github.com/munitoai/munikey/internal/wire"
 )
 
-// sandboxes runs each remote command on this machine, in a home folder for each target, and forwards each tunnel
-// from the socket in that home to the broker's socket, as ssh -R does.
+// sandboxes runs each remote command on this machine, in a home folder for each sandbox, and forwards each tunnel
+// from the socket in that home to the broker's socket, as ssh -R does. Two SSH users of one Munito sandbox reach the
+// same sandbox, as they do at Munito.
 type sandboxes struct {
 	t     *testing.T
 	root  string
 	mu    sync.Mutex
 	away  map[string]bool
 	cuts  map[string]context.CancelFunc
+	seen  []string
 	calls atomic.Int32
 }
 
+// box names the sandbox of a target.
+func box(target string) string { return Redact(target) }
+
+// targets gives each target that a command or a tunnel used, in order.
+func (s *sandboxes) targets() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string{}, s.seen...)
+}
+
 func (s *sandboxes) home(target string) string {
-	dir := filepath.Join(s.root, target)
+	dir := filepath.Join(s.root, box(target))
 	_ = os.MkdirAll(filepath.Join(dir, ".config"), 0o700)
 	return dir
 }
 
 func (s *sandboxes) Run(ctx context.Context, target, command string, stdin io.Reader) (string, error) {
 	s.calls.Add(1)
+	s.mu.Lock()
+	s.seen = append(s.seen, target)
+	s.mu.Unlock()
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
 	home := s.home(target)
 	cmd.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"), "GIT_CONFIG_NOSYSTEM=1")
@@ -60,13 +75,14 @@ func (s *sandboxes) Run(ctx context.Context, target, command string, stdin io.Re
 
 func (s *sandboxes) Tunnel(ctx context.Context, target, remoteSock, localSock string) error {
 	s.mu.Lock()
-	if s.away[target] {
+	s.seen = append(s.seen, target)
+	if s.away[box(target)] {
 		s.mu.Unlock()
 		time.Sleep(50 * time.Millisecond)
 		return errors.New("the machine sleeps")
 	}
 	ctx, cut := context.WithCancel(ctx)
-	s.cuts[target] = cut
+	s.cuts[box(target)] = cut
 	s.mu.Unlock()
 	listener, err := net.Listen("unix", remoteSock)
 	if err != nil {
@@ -109,12 +125,19 @@ func (s *sandboxes) Tunnel(ctx context.Context, target, remoteSock, localSock st
 // sleep cuts the tunnel of a target and keeps it down, as when the person's machine sleeps.
 func (s *sandboxes) sleep(target string) {
 	s.mu.Lock()
-	s.away[target] = true
-	cut := s.cuts[target]
+	s.away[box(target)] = true
+	cut := s.cuts[box(target)]
 	s.mu.Unlock()
 	if cut != nil {
 		cut()
 	}
+}
+
+// wake lets the tunnel of a target come back.
+func (s *sandboxes) wake(target string) {
+	s.mu.Lock()
+	delete(s.away, box(target))
+	s.mu.Unlock()
 }
 
 type answers struct {
