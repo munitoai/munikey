@@ -87,3 +87,11 @@ done
 [tasks."build:app"]
 description = "Munikey.app, universal and signed, into dist/. SIGN_IDENTITY names a Developer ID."
 run = "scripts/build-app.sh"
+
+[tasks."build:cli"]
+description = "The command-line files of a release into dist/cli/, the macOS ones signed. SIGN_IDENTITY names a Developer ID."
+run = "scripts/build-cli.sh"
+
+[tasks.notarize]
+description = "Notarize dist/Munikey.app and dist/cli, and staple the app. NOTARY_PROFILE names a notarytool profile."
+run = "scripts/notarize.sh dist/Munikey.app dist/cli/munikey-darwin-*"

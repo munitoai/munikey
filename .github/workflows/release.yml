@@ -1,8 +1,15 @@
 name: Release
 
-# Builds the app and the binaries, and attests where they came from. A person starts this, or a version tag does.
-# It publishes nothing: the result is the files of the run and their attestations. The app has an ad-hoc signature
-# until the project has the certificate of a publisher.
+# Builds the app and the binaries, signs and notarizes them, and attests where they came from. A person starts this,
+# or a version tag does. A tag also makes a draft release with the files, which a maintainer reviews and publishes.
+# With no signing secrets, as in a fork, the app keeps an ad-hoc signature, and the run makes no release.
+#
+# The secrets live in the environment "release", which can require the approval of a maintainer for each run:
+#   MACOS_SIGN_P12            the Developer ID Application certificate and its private key, as base64 of a .p12
+#   MACOS_SIGN_P12_PASSWORD   the password of that .p12
+#   NOTARY_KEY_P8             an App Store Connect API key, the text of its .p8 file
+#   NOTARY_KEY_ID             the ID of that key
+#   NOTARY_ISSUER             the issuer ID of the App Store Connect team
 on:
   workflow_dispatch:
   push:
@@ -19,12 +26,15 @@ jobs:
   build:
     name: build
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 60
+    environment: release
     permissions:
       contents: read
       # Only to sign the provenance attestations, with the identity of this workflow.
       id-token: write
       attestations: write
+    outputs:
+      signed: ${{ steps.keychain.outputs.signed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,20 +44,56 @@ jobs:
         with:
           cache: false
       - run: mise run check
+      # The certificate goes into a keychain of this run only, which the last step deletes.
+      - name: Keychain
+        id: keychain
+        env:
+          SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          SIGN_P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
+        run: |
+          if [ -z "$SIGN_P12" ]; then
+            echo "No signing secrets: the app keeps an ad-hoc signature."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 24)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$SIGN_P12" | base64 --decode > "$RUNNER_TEMP/sign.p12"
+          security import "$RUNNER_TEMP/sign.p12" -k "$keychain" -P "$SIGN_P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/sign.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity=$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ { print $2; exit }')
+          if [ -z "$identity" ]; then
+            echo "The .p12 holds no Developer ID Application identity." >&2
+            exit 1
+          fi
+          echo "SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
       - name: Build
         env:
           REF_NAME: ${{ github.ref_name }}
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then export VERSION="${REF_NAME#v}"; fi
           mise run build:app
-          mkdir -p dist/cli
-          for target in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do
-            os=${target%/*} arch=${target#*/}
-            GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" \
-              -o "dist/cli/munikey-$os-$arch" ./cmd/munikey
-          done
-          cp "dist/Munikey.app/Contents/Resources/bin/munikey-client-linux-"* dist/cli/
-          (cd dist/cli && shasum -a 256 -- * > SHA256SUMS)
+          mise run build:cli
+      - name: Notarize
+        if: steps.keychain.outputs.signed == 'true'
+        env:
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: |
+          export NOTARY_KEY_FILE="$RUNNER_TEMP/notary.p8"
+          printf '%s' "$NOTARY_KEY_P8" > "$NOTARY_KEY_FILE"
+          mise run notarize
+          rm -f "$NOTARY_KEY_FILE"
+      # After the notarization, which makes the zip again from the stapled app.
+      - name: Checksums
+        run: (cd dist && shasum -a 256 -- Munikey-*.zip cli/* > SHA256SUMS)
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
@@ -59,4 +105,33 @@ jobs:
           path: |
             dist/Munikey-*.zip
             dist/cli/
+            dist/SHA256SUMS
           if-no-files-found: error
+      - name: Delete the keychain and the key
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2> /dev/null || true
+          rm -f "$RUNNER_TEMP/sign.p12" "$RUNNER_TEMP/notary.p8"
+
+  # A draft release of a signed and notarized tag. A maintainer reads it and publishes it.
+  publish:
+    name: publish
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') && needs.build.outputs.signed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: munikey
+          path: dist
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --repo "$REPO" --draft --verify-tag --title "Munikey $TAG" --generate-notes \
+            dist/Munikey-*.zip dist/cli/* dist/SHA256SUMS

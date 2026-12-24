@@ -58,3 +58,8 @@ profile, for a limited time, after one approval.
 - **Each check runs locally and in CI with the same command**: the tests, `govulncheck`, `go mod verify`, gitleaks,
   actionlint and zizmor.
 - **Each commit to `main` is signed**, and it comes through a pull request whose checks pass.
+- **A release is signed, notarized and attested.** The release workflow signs the app and the macOS binaries with the
+  Developer ID of the project, with the hardened runtime and a timestamp, and Apple notarizes them. The certificate
+  and the notary key live only in the environment `release` of the repository, and in a keychain that each run makes
+  and deletes. A version tag makes a draft release, which a maintainer reads and publishes. Check a file with
+  `gh attestation verify FILE --repo munitoai/munikey`, and the app with `spctl --assess -vv Munikey.app`.
