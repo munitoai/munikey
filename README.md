@@ -1,11 +1,60 @@
-# Munikey
+<p align="center">
+  <img src="docs/media/munikey-icon.png" width="112" height="112" alt="" />
+</p>
 
-**Just-in-time access for agents.** Munikey gives coding agents in remote sandboxes short, scoped credentials from
-your machine. Your credentials stay on your machine. An agent gets only the rights of a named profile, for a limited
-time, after one approval. Like the valet key of a car, a grant starts the car, but it does not open the trunk.
+<h1 align="center">Munikey</h1>
 
-It works with each sandbox provider whose SSH server forwards a remote Unix socket, and with ADEs such as Orca.
+<p align="center">
+  <strong>Just-in-time access for agents.</strong><br />
+  Your keys stay on your Mac. A coding agent in a remote sandbox gets only the rights of a profile,<br />
+  for a limited time, after one touch of Touch ID.
+</p>
+
+<p align="center">
+  <a href="https://github.com/munitoai/munikey/actions/workflows/ci.yml"><img src="https://github.com/munitoai/munikey/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/munitoai/munikey/actions/workflows/github-code-scanning/codeql"><img src="https://github.com/munitoai/munikey/actions/workflows/github-code-scanning/codeql/badge.svg" alt="CodeQL" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-702cf6" alt="License: Apache 2.0" /></a>
+  <img src="https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&amp;logoColor=white" alt="Go 1.27" />
+  <img src="https://img.shields.io/badge/macOS-26%2B-211629?logo=apple&amp;logoColor=white" alt="macOS 26 or later" />
+</p>
+
+<p align="center">
+  <img src="docs/media/munikey-demo.gif" width="880" alt="A terminal asks Munikey for a grant. The Munikey panel shows the profile and its rights, a touch on Touch ID approves it, and the agent in the sandbox pushes to GitHub with only a placeholder in its environment. Then the grant is revoked." />
+  <br />
+  <sub><a href="docs/media/munikey-demo.mp4">The demo as a video</a></sub>
+</p>
+
+## Why
+
+Today a coding agent in a remote sandbox gets your tokens in its environment: GitHub, Linear, an OpenAI key. Each one
+has all your rights, it lasts for months, and each package that the agent installs can read it.
+
+Munikey keeps the credentials on your machine, like the valet key of a car: a grant starts the car, but it does not
+open the trunk.
+
+| | |
+|---|---|
+| **One touch** | A grant asks once, with Touch ID, for a scope that you can read. Inside the grant, the agent needs no more prompts. |
+| **Scoped and short** | A GitHub token carries only the repositories and permissions of the profile, and GitHub ends it after one hour. |
+| **Placeholders, not keys** | The egress proxy in the sandbox adds each credential to the requests to its host. The agent sees `munikey-placeholder`. |
+| **MCP with a filter** | Linear, Notion or any remote MCP server reaches the agent through Munikey, which hides the tools that you deny. |
+| **Revoke anytime** | A grant ends at its end time, when its sandbox detaches, or in one click. Munikey revokes each token that it gave, where the service allows it. |
+| **Any SSH sandbox** | It works with each sandbox provider whose SSH server forwards a remote Unix socket, and with ADEs such as Orca. |
+
 [The design](docs/design.md) records why it works this way, and the alternatives that it rejected.
+
+## Quick start
+
+```bash
+mise install && mise run build:app   # until the first release: build dist/Munikey.app from source
+open dist/Munikey.app                # it installs itself, and its welcome window connects your accounts
+
+munikey grant start --target my-sandbox --for 8h   # approve with Touch ID
+ssh my-sandbox 'git push'                          # it works: the environment holds only a placeholder
+munikey grant revoke g_abcd1234
+```
+
+[Install](#install), [Set up](#set-up) and [Use](#use) give each step.
 
 ## How it works
 
@@ -103,6 +152,12 @@ An MCP server has no rule. A rule would go around the filter of its tools, so ea
 endpoint.
 
 ## The app
+
+<p align="center">
+  <img src="docs/media/approval.png" width="420" alt="The approval panel: the profile dev goes to sbx-api for 8 hours, with GitHub for acme/api and acme/web, Linear, an OpenAI key and egress. Touch ID to Approve, or Deny." />
+  &nbsp;&nbsp;
+  <img src="docs/media/menu.png" width="320" alt="The menu bar: two open grants with their sandboxes and time left, and the commands Start Grant, Revoke All Grants, Connections and Settings." />
+</p>
 
 Munikey for macOS lives in the menu bar, and uses the Liquid Glass design of macOS 26 and later. It shows each open
 grant with its sandboxes and its time left, and it revokes a grant in one click. When Munikey needs your approval, a
@@ -202,7 +257,17 @@ munikey-client mcp linear                                   # an MCP server over
 munikey-client status
 ```
 
-## What it does not protect
+## Security model
+
+What Munikey protects:
+
+- No root credential leaves your machine: not the private key of a GitHub App, not the refresh token of an MCP server.
+- A credential that enters a sandbox carries only the rights of the profile, and ends by itself where the service
+  allows it.
+- The channel is end-to-end encrypted, the audit trail stays on your machine, and no file of the sandbox holds a
+  credential.
+
+What it does not protect:
 
 - While a grant is open, each process in the sandbox can use its rights. SSH agent forwarding has the same limit.
 - An agent that a prompt injection steers can misuse the rights inside a grant. Keep profiles narrow, and use prompts
@@ -211,6 +276,11 @@ munikey-client status
 - The client daemon keeps the credentials of a grant in its memory, and the key of the proxy CA is a file of the
   sandbox user. That user and root can read both. Egress keeps a credential out of the agent's environment, its
   files and its transcripts, not out of reach of that user.
+- In lease mode, the sandbox keeps each credential in memory until it ends, and a copy of an API key outlives the
+  grant.
+
+[SECURITY.md](SECURITY.md) holds the whole model and the rules of the supply chain, and says how to report a
+vulnerability.
 
 ## Development
 
