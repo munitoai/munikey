@@ -55,6 +55,9 @@ Usage:
   munikey serve                                               run the broker in the foreground
   munikey version
 
+A target is an SSH destination, or the ID of a Munito sandbox, such as sbx_01abc. For a Munito sandbox, Munikey asks
+the Munito API for each SSH user that it needs, with the key of munito login.
+
 The profiles are in ` + "~/.config/munikey/munikey.toml" + ` ($MUNIKEY_CONFIG). With no file, the profile "dev"
 gives each connected account.
 `
@@ -127,6 +130,7 @@ func serve(ctx context.Context) error {
 		Hub:        hub,
 		Version:    version,
 		Audit:      broker.NewAudit(filepath.Join(h, "audit.jsonl")),
+		SSHAccess:  broker.MunitoSSHAccess("", nil),
 	}
 	fmt.Fprintf(os.Stderr, "munikey %s serves %s\n", version, broker.ControlSocket(h))
 	return d.Serve(ctx)
@@ -227,7 +231,7 @@ func grantCommand(ctx context.Context, args []string) error {
 	case "start":
 		fs := flag.NewFlagSet("grant start", flag.ContinueOnError)
 		profile := fs.String("profile", "", "the profile to give")
-		target := fs.String("target", "", "the SSH destination of the sandbox")
+		target := fs.String("target", "", "the SSH destination of the sandbox, or the ID of a Munito sandbox (sbx_...)")
 		all := fs.Bool("all", false, "give the profile to each sandbox that you attach, with no prompt")
 		length := fs.String("for", "", "how long the grant lasts, such as 8h (at most the max_grant of the profile)")
 		if err := fs.Parse(args[1:]); err != nil {

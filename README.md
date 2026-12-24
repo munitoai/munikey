@@ -232,6 +232,9 @@ app user. `munikey check --mint` reads each source, and mints one GitHub token a
 # One sandbox, after one approval. The target is an SSH destination or a host of your SSH config.
 munikey grant start --target my-sandbox --for 8h
 
+# A Munito sandbox, by its ID: Munikey opens SSH to it with the key of `munito login`.
+munikey grant start --target sbx_01abc --for 8h
+
 # All sandboxes, after one approval. Then attach each sandbox with no prompt.
 munikey grant start --profile dev --all --for 24h
 munikey attach --target another-sandbox
@@ -240,6 +243,11 @@ munikey grant list
 munikey grant revoke g_abcd1234
 munikey audit
 ```
+
+For a Munito sandbox, Munikey asks the Munito API for an SSH user with the key of `munito login`, and for a new one
+before the old one ends. An SSH user of a Munito sandbox is the whole credential of the session, and it lasts one hour
+by default, so a grant of eight hours needs more than one. A target that holds such a user, as `munito ssh --print`
+gives it, gets the same renewal.
 
 `--profile` is necessary only when there is more than one profile. The Munikey service starts in the background at the
 first command. With the app open, the app asks you, with Touch ID. Without it, a command in a terminal asks you there,

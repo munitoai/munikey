@@ -40,6 +40,8 @@ type Daemon struct {
 	ClientBinary func(cfg *config.Config, arch string) (string, error)
 	// Connector runs munikey connect.
 	Connector *Connector
+	// SSHAccess, when set, renews the SSH user of a Munito sandbox before it ends, and opens a bare sandbox ID.
+	SSHAccess SSHAccess
 	Now       func() time.Time
 
 	mu     sync.Mutex

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -40,6 +41,65 @@ type attachment struct {
 
 	mu    sync.Mutex
 	state string
+	// ssh is the target of the next SSH connection, when it differs from Target: a newer SSH user of a Munito sandbox.
+	ssh string
+}
+
+// sshTarget gives the target of the next SSH connection. For a Munito sandbox, it asks for a new SSH user when the
+// current one ends within renewBefore, or when the target is the bare ID of the sandbox. The new user lasts until the
+// grant ends, and renewBefore more, one day at most. When a renewal fails, a user that has not ended yet stays.
+func (a *attachment) sshTarget(ctx context.Context) (string, error) {
+	a.mu.Lock()
+	current := a.ssh
+	a.mu.Unlock()
+	if current == "" {
+		current = a.Target
+	}
+	id, expires, ok := munitoTarget(current)
+	if !ok {
+		return current, nil
+	}
+	now := a.d.Now()
+	if !expires.IsZero() && now.Add(renewBefore).Before(expires) {
+		return current, nil
+	}
+	if a.d.SSHAccess == nil {
+		if expires.IsZero() {
+			return "", ErrNoMunitoLogin
+		}
+		return current, nil
+	}
+	life := min(a.grant.Expires.Sub(now)+renewBefore, accessMax)
+	fresh, _, err := a.d.SSHAccess(ctx, id, life)
+	if err != nil {
+		if expires.IsZero() || !now.Before(expires) {
+			return "", fmt.Errorf("sbx_%s needs a new SSH user: %w", id, err)
+		}
+		log.Printf("attachment %s: keeps the SSH user of sbx_%s until it ends: %v", a.ID, id, err)
+		return current, nil
+	}
+	a.mu.Lock()
+	a.ssh = fresh
+	a.mu.Unlock()
+	return fresh, nil
+}
+
+// run runs a command in the sandbox, with the current SSH target.
+func (a *attachment) run(ctx context.Context, command string, stdin io.Reader) (string, error) {
+	target, err := a.sshTarget(ctx)
+	if err != nil {
+		return "", err
+	}
+	return a.d.Remote.Run(ctx, target, command, stdin)
+}
+
+// tunnel forwards the socket of the sandbox to the attachment's socket here, with the current SSH target.
+func (a *attachment) tunnel(ctx context.Context, remote string) error {
+	target, err := a.sshTarget(ctx)
+	if err != nil {
+		return err
+	}
+	return a.d.Remote.Tunnel(ctx, target, remote, a.sock)
 }
 
 func (a *attachment) status() string {
@@ -142,7 +202,7 @@ func (a *attachment) prepare(ctx context.Context) error {
 		return err
 	}
 	script := fmt.Sprintf(prepareScript, base64.StdEncoding.EncodeToString(file), a.ID)
-	out, err := a.d.Remote.Run(ctx, a.Target, "sh -s", strings.NewReader(script))
+	out, err := a.run(ctx, "sh -s", strings.NewReader(script))
 	if err != nil {
 		return fmt.Errorf("prepare the sandbox: %w", err)
 	}
@@ -176,7 +236,7 @@ func (a *attachment) prepare(ctx context.Context) error {
 		setup = append(setup, fmt.Sprintf(`%s wire %s >>"$HOME/.munikey/serve.log" 2>&1 || true`, shellQuote(client), strings.Join(names, " ")))
 	}
 	a.client = client
-	if _, err := a.d.Remote.Run(ctx, a.Target, "sh -s", strings.NewReader(strings.Join(setup, "\n")+"\n")); err != nil {
+	if _, err := a.run(ctx, "sh -s", strings.NewReader(strings.Join(setup, "\n")+"\n")); err != nil {
 		return fmt.Errorf("set up the sandbox client: %w", err)
 	}
 	return nil
@@ -237,7 +297,7 @@ func (a *attachment) upload(ctx context.Context, machine string) (string, error)
 		return "", err
 	}
 	command := `D="$HOME/.munikey/bin" && mkdir -p "$D" && cat > "$D/.client.tmp" && chmod 755 "$D/.client.tmp" && mv "$D/.client.tmp" "$D/munikey-client"`
-	if _, err := a.d.Remote.Run(ctx, a.Target, command, bytes.NewReader(data)); err != nil {
+	if _, err := a.run(ctx, command, bytes.NewReader(data)); err != nil {
 		return "", fmt.Errorf("copy the client into the sandbox: %w", err)
 	}
 	return a.home + "/.munikey/bin/munikey-client", nil
@@ -251,12 +311,12 @@ func (a *attachment) keepTunnel(ctx context.Context) {
 	for first := true; ctx.Err() == nil; first = false {
 		if !first {
 			// A killed tunnel can leave its socket behind, and a server may refuse to bind over it.
-			_, _ = a.d.Remote.Run(ctx, a.Target, `rm -f "$HOME/.munikey/munikey.sock"`, nil)
+			_, _ = a.run(ctx, `rm -f "$HOME/.munikey/munikey.sock"`, nil)
 		}
 		a.setStatus("connecting")
 		started := time.Now()
 		timer := time.AfterFunc(3*time.Second, func() { a.setStatus("connected") })
-		err := a.d.Remote.Tunnel(ctx, a.Target, remote, a.sock)
+		err := a.tunnel(ctx, remote)
 		timer.Stop()
 		if ctx.Err() != nil {
 			return
@@ -296,7 +356,7 @@ func (a *attachment) stop(clean bool) {
 		if a.client != "" {
 			unwire = fmt.Sprintf(`; if [ -x %[1]s ]; then %[1]s unwire >>"$D/serve.log" 2>&1 || true; fi`, shellQuote(a.client))
 		}
-		_, _ = a.d.Remote.Run(ctx, a.Target, `D="$HOME/.munikey"; rm -f "$D/grant.json" "$D/attach" "$D/munikey.sock"`+unwire, nil)
+		_, _ = a.run(ctx, `D="$HOME/.munikey"; rm -f "$D/grant.json" "$D/attach" "$D/munikey.sock"`+unwire, nil)
 	}
 }
 

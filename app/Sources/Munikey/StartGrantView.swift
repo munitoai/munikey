@@ -83,7 +83,7 @@ struct StartGrantView: View {
                     }
                     .pickerStyle(.segmented)
                     if scope == .one {
-                        TextField("SSH Destination", text: $target, prompt: Text("host, or user@host"))
+                        TextField("SSH Destination", text: $target, prompt: Text("host, user@host, or sbx_…"))
                             .textContentType(.URL)
                             .autocorrectionDisabled()
                     }
@@ -94,7 +94,7 @@ struct StartGrantView: View {
                     }
                 } footer: {
                     if scope == .one {
-                        Text("The destination is what you give to ssh: a host, user@host, or a host of your SSH configuration.")
+                        Text("The destination is what you give to ssh: a host, user@host, or a host of your SSH configuration. The ID of a Munito sandbox works too, with munito login.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

@@ -155,22 +155,15 @@ type munitoSaved struct {
 
 // munitoLogin reads ~/.config/munito/auth.json, where `munito login` saves its key.
 func (c *Connector) munitoLogin() (munitoSaved, error) {
-	data, err := os.ReadFile(c.MunitoAuth)
+	base, key, err := readMunitoAuth(c.MunitoAuth)
 	if err != nil {
 		return munitoSaved{}, refusal("no key of munito login: run munito login first")
 	}
-	var saved struct {
-		APIKey string `json:"apiKey"`
-		Host   string `json:"host"`
-	}
-	if json.Unmarshal(data, &saved) != nil || saved.APIKey == "" {
-		return munitoSaved{}, refusal("the file of munito login holds no key")
-	}
-	host := saved.Host
-	if u, err := url.Parse(saved.Host); err == nil && u.Host != "" {
+	host := base
+	if u, err := url.Parse(base); err == nil && u.Host != "" {
 		host = u.Hostname()
 	}
-	return munitoSaved{APIKey: saved.APIKey, Host: host}, nil
+	return munitoSaved{APIKey: key, Host: host}, nil
 }
 
 func presetNames() []string {
