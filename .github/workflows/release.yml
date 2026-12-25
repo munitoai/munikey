@@ -1,8 +1,10 @@
 name: Release
 
 # Builds the app and the binaries, signs and notarizes them, and attests where they came from. A person starts this,
-# or a version tag does. A tag also makes a draft release with the files, which a maintainer reviews and publishes.
-# With no signing secrets, as in a fork, the app keeps an ad-hoc signature, and the run makes no release.
+# or a version tag does. Each tag v* makes a release with the files. A build with no signing secrets, as in a fork,
+# keeps an ad-hoc signature, and its release is a pre-release that says so; a tag with a "-", such as v0.2.0-rc.1, is
+# a pre-release too. When the release of a tag exists already, a signed build replaces its files, and an unsigned build
+# keeps them, so a build never puts an unsigned app over a signed one.
 #
 # The secrets live in the environment "release", which can require the approval of a maintainer for each run:
 #   MACOS_SIGN_P12            the Developer ID Application certificate and its private key, as base64 of a .p12
@@ -113,11 +115,11 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2> /dev/null || true
           rm -f "$RUNNER_TEMP/sign.p12" "$RUNNER_TEMP/notary.p8"
 
-  # A draft release of a signed and notarized tag. A maintainer reads it and publishes it.
+  # The release of each version tag.
   publish:
     name: publish
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v') && needs.build.outputs.signed == 'true'
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -127,11 +129,32 @@ jobs:
         with:
           name: munikey
           path: dist
-      - name: Draft the release
+      - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+          SIGNED: ${{ needs.build.outputs.signed }}
         run: |
-          gh release create "$TAG" --repo "$REPO" --draft --verify-tag --title "Munikey $TAG" --generate-notes \
-            dist/Munikey-*.zip dist/cli/* dist/SHA256SUMS
+          files=(dist/Munikey-*.zip dist/cli/* dist/SHA256SUMS)
+          if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
+            if [ "$SIGNED" = true ]; then
+              pre=false
+              if [[ "$TAG" == *-* ]]; then pre=true; fi
+              gh release upload "$TAG" --repo "$REPO" --clobber "${files[@]}"
+              gh release edit "$TAG" --repo "$REPO" --draft=false --prerelease="$pre"
+            else
+              echo "The release $TAG exists, and this build is not signed: the release keeps its files."
+            fi
+            exit 0
+          fi
+          flags=()
+          notes=""
+          if [ "$SIGNED" != true ]; then
+            flags+=(--prerelease)
+            notes="This build has no Developer ID signature: macOS asks you to allow the app in System Settings, Privacy & Security."
+          elif [[ "$TAG" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$TAG" --repo "$REPO" --verify-tag --title "Munikey $TAG" --generate-notes \
+            --notes "$notes" "${flags[@]}" "${files[@]}"
