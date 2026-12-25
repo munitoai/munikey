@@ -94,8 +94,12 @@ jobs:
           mise run notarize
           rm -f "$NOTARY_KEY_FILE"
       # After the notarization, which makes the zip again from the stapled app.
+      # By file name: a release keeps its files flat, so `shasum -c SHA256SUMS` runs in a download folder.
       - name: Checksums
-        run: (cd dist && shasum -a 256 -- Munikey-*.zip cli/* > SHA256SUMS)
+        run: |
+          cd dist
+          shasum -a 256 -- Munikey-*.zip > SHA256SUMS
+          (cd cli && shasum -a 256 -- *) >> SHA256SUMS
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
