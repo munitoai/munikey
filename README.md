@@ -46,8 +46,8 @@ open the trunk.
 ## Quick start
 
 ```bash
-mise install && mise run build:app   # until the first release: build dist/Munikey.app from source
-open dist/Munikey.app                # it installs itself, and its welcome window connects your accounts
+# Download Munikey-<version>.zip from the latest release, unzip it, and open the app:
+open Munikey.app                     # it installs itself, and its welcome window connects your accounts
 
 munikey grant start --target my-sandbox --for 8h   # approve with Touch ID
 ssh my-sandbox 'git push'                          # it works: the environment holds only a placeholder
@@ -170,7 +170,20 @@ uses the same service, so a grant that a terminal starts is approved in the app.
 
 ## Install
 
-The first release is not published yet. Build from source with [mise](https://mise.jdx.dev):
+Download `Munikey-<version>.zip` from the [latest release](https://github.com/munitoai/munikey/releases/latest),
+unzip it, and open `Munikey.app`. The app needs macOS 26 or later. It carries the Developer ID signature of the
+project, and Apple notarized it. At its first launch, it installs itself, and you type no command:
+
+1. It moves itself to the Applications folder, and opens from there.
+2. It puts the `munikey` command in a folder of your shell's `PATH` that you can write, such as `/opt/homebrew/bin`.
+   With no such folder, it asks for your password once, and uses `/usr/local/bin`.
+3. It opens at login, and its welcome window connects your accounts.
+
+Each release also has `munikey` alone, for macOS and Linux, and the sandbox clients for Linux. Without the app, keep
+the two sandbox clients beside `munikey`. When a sandbox has no client, Munikey copies the one for its architecture
+into `~/.munikey/bin`. Check a download with `shasum -a 256 -c SHA256SUMS`.
+
+To build from source, use [mise](https://mise.jdx.dev):
 
 ```bash
 mise install
@@ -178,18 +191,8 @@ mise run build:app  # dist/Munikey.app: the app, the service and the sandbox cli
 mise run build      # dist/munikey, and the sandbox clients for Linux on amd64 and arm64
 ```
 
-Open `Munikey.app`. At its first launch, it installs itself, and you type no command:
-
-1. It moves itself to the Applications folder, and opens from there.
-2. It puts the `munikey` command in a folder of your shell's `PATH` that you can write, such as `/opt/homebrew/bin`.
-   With no such folder, it asks for your password once, and uses `/usr/local/bin`.
-3. It opens at login, and its welcome window connects your accounts.
-
-The app needs macOS 26 or later. It has an ad-hoc signature, so it runs on the Mac that built it. A Developer ID
-signature needs `SIGN_IDENTITY`.
-
-Without the app, keep the two sandbox clients beside `munikey`. When a sandbox has no client, Munikey copies
-the one for its architecture into `~/.munikey/bin`.
+A build from source has an ad-hoc signature, so it runs on the Mac that built it. `SIGN_IDENTITY` names a Developer
+ID, and `mise run notarize` notarizes the build with a `notarytool` profile in `NOTARY_PROFILE`.
 
 ## Set up
 
