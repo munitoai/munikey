@@ -239,3 +239,37 @@ final class TestServer: @unchecked Sendable {
         #expect(throws: BrokerError.self) { try command.create(in: brew) }
     }
 }
+
+@Suite struct AppBundleTests {
+    @Test func aCopyLosesTheDownloadMarkOnEachFileAndKeepsItsLinks() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = root.appendingPathComponent("Munikey.app")
+        let bin = app.appendingPathComponent("Contents/Resources/bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let broker = bin.appendingPathComponent("munikey")
+        FileManager.default.createFile(atPath: broker.path, contents: Data("#!/bin/sh\n".utf8))
+        // A link that points nowhere must not stop the clear, and the clear must not follow it.
+        let link = app.appendingPathComponent("Contents/Current").path
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: "Missing")
+        let mark = Array("0081;6b2f9ced;Safari;".utf8)
+        for path in [app.path, bin.path, broker.path] {
+            #expect(setxattr(path, AppBundle.quarantine, mark, mark.count, 0, XATTR_NOFOLLOW) == 0)
+        }
+        #expect(setxattr(link, AppBundle.quarantine, mark, mark.count, 0, XATTR_NOFOLLOW) == 0)
+
+        try AppBundle.clearQuarantine(app)
+
+        for path in [app.path, bin.path, broker.path, link] {
+            #expect(getxattr(path, AppBundle.quarantine, nil, 0, 0, XATTR_NOFOLLOW) == -1)
+        }
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link) == "Missing")
+        // A second clear finds no mark, and that is no error.
+        try AppBundle.clearQuarantine(app)
+    }
+
+    @Test func aBundleThatRunsFromItsOwnPathKeepsThatPath() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Munikey.app")
+        #expect(AppBundle.originalURL(url) == url)
+    }
+}
