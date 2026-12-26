@@ -35,7 +35,7 @@ var version = "dev"
 const usage = `munikey gives agents in remote sandboxes short, scoped credentials from this machine.
 
 Usage:
-  munikey connect github [--org NAME]                         make your own GitHub App in two clicks
+  munikey connect github [--org NAME]                         make your own GitHub App in two clicks, or install yours again
   munikey connect mcp URL [--name NAME]                       sign in to a remote MCP server, such as Notion's
   munikey connect linear                                      the same, for Linear's MCP server
   munikey connect key openai|anthropic|gemini|munito          keep an API key; the proxy adds it to each request
@@ -494,9 +494,12 @@ func connect(ctx context.Context, args []string) error {
 	if err := call(ctx, http.MethodPost, "/v1/connect", req, &flow); err != nil {
 		return err
 	}
-	if args[0] == "github" {
+	switch {
+	case args[0] == "github" && flow.App != "":
+		fmt.Printf("Munikey keeps the app %s. In the browser, choose the repositories of the app and click Install.\n", flow.App)
+	case args[0] == "github":
 		fmt.Println("In the browser, click Create GitHub App, then choose the repositories and click Install.")
-	} else {
+	default:
 		fmt.Printf("In the browser, approve Munikey for the MCP server %s.\n", flow.Name)
 	}
 	_ = openBrowser(flow.URL)

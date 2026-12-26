@@ -63,6 +63,8 @@ type FlowView struct {
 	Status string `json:"status"`
 	Detail string `json:"detail,omitempty"`
 	Error  string `json:"error,omitempty"`
+	// App is the slug of the GitHub App that the flow installs again, such as munikey-acme, or empty for a new app.
+	App string `json:"app,omitempty"`
 }
 
 type flow struct {
@@ -248,6 +250,20 @@ func (c *Connector) Start(ctx context.Context, req ConnectRequest) (FlowView, er
 			return FlowView{}, refusal(fmt.Sprintf("%q is not a GitHub organization name", f.owner))
 		}
 		f.URL = "http://" + c.Address + "/github/start?state=" + f.State
+		if f.owner == "" {
+			conns, err := config.LoadConnections(c.Path)
+			if err != nil {
+				return FlowView{}, err
+			}
+			// The person has an app, so the flow keeps it and installs it again: after a move of the app to an
+			// organization, or after an uninstall. The installation callback then reads the installation with the key
+			// of the app, as after a new app.
+			if g := conns.GitHub; g != nil && g.Slug != "" && g.ClientID != "" && g.PrivateKey != "" {
+				app := *g
+				f.github, f.App = &app, g.Slug
+				f.URL = c.GitHubWeb + "/apps/" + g.Slug + "/installations/new?state=" + f.State
+			}
+		}
 	case "mcp", "linear":
 		if req.Service == "linear" {
 			req.URL, req.Name = config.LinearMCP, "linear"
