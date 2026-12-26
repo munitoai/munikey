@@ -213,8 +213,9 @@ munikey connect key munito --from munito-login   # the key that munito login sav
 - **An MCP server:** Munikey finds the OAuth server of the MCP server, registers itself there, and you approve it
   once. No app is needed. Its name comes from its host, such as `notion` from `mcp.notion.com`, or from `--name`.
 - **The key of `munito login`:** one click. Munikey reads it from `~/.config/munito/auth.json` into your Keychain.
-- **An API key:** you paste it once. It goes to your Keychain, the sandbox gets a placeholder in `OPENAI_API_KEY`,
-  and the egress proxy puts the key in each request to `api.openai.com`.
+- **An API key:** you paste it once. It goes to your Keychain, or on Linux to a file in `~/.munikey/secrets` that only
+  you can read. The sandbox gets a placeholder in `OPENAI_API_KEY`, and the egress proxy puts the key in each request
+  to `api.openai.com`.
 
 With no file of profiles, the profile `dev` gives each connected account in lease mode: GitHub with the egress proxy,
 each MCP server, and each API key. `munikey connections` shows what is connected, and `munikey disconnect`
@@ -256,8 +257,9 @@ gives it, gets the same renewal.
 first command. With the app open, the app asks you, with Touch ID. Without it, a command in a terminal asks you there,
 and a command with no terminal, such as a step of an ADE, shows a dialog on macOS, or zenity on Linux.
 
-In the sandbox, nothing needs setup. Munikey adds each MCP server of the grant to Claude Code, Codex, Cursor and
-Gemini CLI, where the agent has no server of that name, and removes it when the grant ends.
+In the sandbox, nothing needs setup. Munikey puts `munikey-client` on the PATH, in `/usr/local/bin` for root or else in
+`~/.local/bin`. It adds each MCP server of the grant to Claude Code, Codex, Cursor and Gemini CLI, where the agent has
+no server of that name, and removes it when the grant ends.
 
 ```bash
 git push                                                    # the credential helper asks Munikey

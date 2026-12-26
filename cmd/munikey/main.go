@@ -437,7 +437,11 @@ func connectKey(ctx context.Context, args []string) error {
 	if err := call(ctx, http.MethodPost, "/v1/keys", req, &view); err != nil {
 		return err
 	}
-	fmt.Printf("Connected: %s. Munikey keeps the key in your Keychain, and the sandbox gets a placeholder.\n", view.Detail)
+	place := "in your Keychain"
+	if runtime.GOOS != "darwin" {
+		place = "in a file that only you can read, in ~/.munikey/secrets"
+	}
+	fmt.Printf("Connected: %s. Munikey keeps the key %s, and the sandbox gets a placeholder.\n", view.Detail, place)
 	return nil
 }
 
@@ -555,7 +559,7 @@ func disconnect(ctx context.Context, args []string) error {
 	if err := call(ctx, http.MethodDelete, "/v1/connections/"+args[0], nil, nil); err != nil {
 		return err
 	}
-	fmt.Printf("Disconnected %s, and deleted its secret on this Mac.\n", args[0])
+	fmt.Printf("Disconnected %s, and deleted its secret on this machine.\n", args[0])
 	if args[0] == "github" {
 		fmt.Println("The GitHub App stays at GitHub. Delete it in the settings of the app, if you want.")
 	}

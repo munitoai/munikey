@@ -690,7 +690,7 @@ func (c *Connector) fail(w http.ResponseWriter, f *flow, err error) {
 var startPage = template.Must(template.New("start").Parse(`<!doctype html>
 <html><head><meta charset="utf-8"><title>Munikey</title><style>` + pageStyle + `</style></head>
 <body><main><h1>Create your Munikey app</h1>
-<p>GitHub asks you to create the app, then to choose its repositories. The key of the app stays on this Mac.</p>
+<p>GitHub asks you to create the app, then to choose its repositories. The key of the app stays on this machine.</p>
 <form id="f" method="post" action="{{.Action}}"><input type="hidden" name="manifest" value="{{.Manifest}}">
 <button type="submit">Continue to GitHub</button></form></main>
 <script>document.getElementById("f").submit()</script></body></html>`))
