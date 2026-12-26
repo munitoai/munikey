@@ -58,9 +58,11 @@ profile, for a limited time, after one approval.
 - **Each check runs locally and in CI with the same command**: the tests, `govulncheck`, `go mod verify`, gitleaks,
   actionlint and zizmor.
 - **Each commit to `main` is signed**, and it comes through a pull request whose checks pass.
-- **A release is signed, notarized and attested.** The release workflow signs the app and the macOS binaries with the
-  Developer ID of the project, with the hardened runtime and a timestamp, and Apple notarizes them. The certificate
-  and the notary key live only in the environment `release` of the repository, and in a keychain that each run makes
-  and deletes. Each version tag makes a release; a build with no Developer ID is a pre-release, and it never replaces
-  the files of a signed release. Check a file with `gh attestation verify FILE --repo munitoai/munikey`, and the app
-  with `spctl --assess -vv Munikey.app`.
+- **A release is signed and notarized.** The app and the macOS binaries carry the Developer ID of the project, with
+  the hardened runtime and a timestamp, and Apple notarizes them. Until the environment `release` of the repository
+  holds the certificate and the notary key, the maintainer builds and signs each release on a Mac, so the release has
+  no build attestation. The notes of each release say how it was built. With those secrets, the release workflow
+  signs, notarizes and attests in CI, in a keychain that each run makes and deletes. Each version tag makes a release;
+  a build with no Developer ID is a pre-release, and it never replaces the files of a signed release. Check a download
+  with `shasum -a 256 -c SHA256SUMS`, a release from CI with `gh attestation verify FILE --repo munitoai/munikey`, and
+  the app with `spctl --assess -vv Munikey.app`.
