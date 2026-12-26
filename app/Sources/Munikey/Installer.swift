@@ -63,12 +63,9 @@ enum Installer {
             try files.createDirectory(at: folder, withIntermediateDirectories: true)
         }
         let destination = folder.appendingPathComponent(source.lastPathComponent)
+        await quitOtherCopies()
         // A copy in Applications that keeps the download mark runs from a random path too. It only loses the mark.
         if destination.resolvingSymlinksInPath().path != source.resolvingSymlinksInPath().path {
-            for app in NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
-            where app.bundleURL?.standardizedFileURL == destination.standardizedFileURL {
-                app.terminate()
-            }
             if files.fileExists(atPath: destination.path) {
                 try files.trashItem(at: destination, resultingItemURL: nil)
             }
@@ -80,6 +77,24 @@ enum Installer {
         try AppBundle.clearQuarantine(destination)
         log.info("Moved the app to \(destination.path, privacy: .public)")
         return destination
+    }
+
+    /// Asks each other copy of Munikey to quit, and stops a copy that still runs after five seconds. An older copy
+    /// can run from a random path (App Translocation), so its path does not show that it is the copy in Applications.
+    /// A copy that keeps running starts its own service again, and the person sees two Munikey icons in the menu bar.
+    static func quitOtherCopies() async {
+        let me = ProcessInfo.processInfo.processIdentifier
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+            .filter { $0.processIdentifier != me }
+        guard !others.isEmpty else { return }
+        others.forEach { $0.terminate() }
+        for _ in 0..<50 where others.contains(where: { !$0.isTerminated }) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        for app in others where !app.isTerminated {
+            log.error("Munikey \(app.processIdentifier) did not quit; it stops now")
+            app.forceTerminate()
+        }
     }
 
     /// Opens the moved app once this process has quit, so one copy runs at a time.
