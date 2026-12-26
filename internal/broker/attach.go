@@ -228,6 +228,13 @@ func (a *attachment) prepare(ctx context.Context) error {
 	setup = append(setup, fmt.Sprintf(`L="$HOME/.munikey/serve.log"; if command -v setsid >/dev/null 2>&1; `+
 		`then setsid %[1]s serve </dev/null >>"$L" 2>&1 & else nohup %[1]s serve </dev/null >>"$L" 2>&1 & fi`,
 		shellQuote(client)))
+	// The commands of the README call munikey-client by its name, also without egress, so a link puts it on the PATH
+	// with no change to a shell file: in /usr/local/bin for root, or else in ~/.local/bin, which the ~/.profile of
+	// Debian and Ubuntu puts on the PATH. A file of another program keeps its place.
+	setup = append(setup, fmt.Sprintf(`if [ "$(id -u)" = 0 ] && [ -w /usr/local/bin ]; then T=/usr/local/bin; `+
+		`else T="$HOME/.local/bin"; mkdir -p "$T"; fi; `+
+		`if [ ! -e "$T/munikey-client" ] || [ -L "$T/munikey-client" ]; then ln -sfn %s "$T/munikey-client"; fi`,
+		shellQuote(client)))
 	if g.profile.Egress {
 		setup = append(setup, hookScript(client))
 	}
@@ -242,11 +249,12 @@ func (a *attachment) prepare(ctx context.Context) error {
 	return nil
 }
 
-// envScript is ~/.munikey/env.sh. Each shell of the sandbox user reads it, and it runs munikey-client env only when
-// the attachment changes or the daemon left, so a shell pays one read of a small file. It makes each later bash read
-// it too, through BASH_ENV, and each prompt, so a shell or an agent that started before a grant gets the grant at its
-// next command.
+// envScript is ~/.munikey/env.sh. Each shell of the sandbox user reads it. It puts the folder of munikey-client on
+// the PATH, so the commands of the README work, and it runs munikey-client env only when the attachment changes or
+// the daemon left, so a shell pays one read of a small file. It makes each later bash read it too, through BASH_ENV,
+// and each prompt, so a shell or an agent that started before a grant gets the grant at its next command.
 const envScript = `# Munikey: munikey-client env sets the variables of the egress proxy of the grant, and removes them after it.
+case ":${PATH:-}:" in *":$HOME/.munikey/bin:"*) ;; *) export PATH="${PATH:+$PATH:}$HOME/.munikey/bin" ;; esac
 __munikey=""
 [ -r "$HOME/.munikey/attach" ] && read -r __munikey < "$HOME/.munikey/attach"
 if [ "$__munikey" != "${MUNIKEY_ATTACH:-}" ] || { [ -n "${MUNIKEY_VARS:-}" ] && [ ! -S "$HOME/.munikey/local.sock" ]; }; then

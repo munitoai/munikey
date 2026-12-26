@@ -369,6 +369,13 @@ func TestAGrantGivesItsProfileAndOnlyItsProfileThroughTheTunnel(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(r.remote.home("sbx-1"), ".bashrc")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a hook without egress: %v", err)
 	}
+	// munikey-client is on the PATH all the same, through a link. Root gets it in /usr/local/bin.
+	if os.Getuid() != 0 {
+		link := filepath.Join(r.remote.home("sbx-1"), ".local", "bin", "munikey-client")
+		if dest, err := os.Readlink(link); err != nil || !strings.HasSuffix(dest, "/.munikey/bin/munikey-client") {
+			t.Fatalf("client link %q: %v", dest, err)
+		}
+	}
 
 	// The person revokes: the broker ends each lease, and the grant leaves the sandbox.
 	if err := r.d.Revoke(view.ID); err != nil {
