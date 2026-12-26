@@ -47,28 +47,37 @@ enum Installer {
     }
 
     /// Copies the app into /Applications, or into ~/Applications when the person cannot write there, and puts the
-    /// copy that runs now in the Trash. A copy on a disk image stays where it is. The service of the old copy keeps
+    /// original copy in the Trash. A copy on a disk image stays where it is. The service of the old copy keeps
     /// running until the moved app starts its own.
+    ///
+    /// An app that the person opens from Downloads runs from a read-only copy at a random path (App Translocation).
+    /// The move reads the original path from Security, and deletes the download mark of the new copy, so that the
+    /// new copy runs from Applications.
     static func moveToApplications() async throws -> URL {
         let files = FileManager.default
-        let source = bundleURL
+        let running = bundleURL
+        let source = AppBundle.originalURL(running)
         var folder = URL(fileURLWithPath: "/Applications")
         if !files.isWritableFile(atPath: folder.path) {
             folder = files.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
             try files.createDirectory(at: folder, withIntermediateDirectories: true)
         }
         let destination = folder.appendingPathComponent(source.lastPathComponent)
-        for app in NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
-        where app.bundleURL?.standardizedFileURL == destination.standardizedFileURL {
-            app.terminate()
+        // A copy in Applications that keeps the download mark runs from a random path too. It only loses the mark.
+        if destination.resolvingSymlinksInPath().path != source.resolvingSymlinksInPath().path {
+            for app in NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+            where app.bundleURL?.standardizedFileURL == destination.standardizedFileURL {
+                app.terminate()
+            }
+            if files.fileExists(atPath: destination.path) {
+                try files.trashItem(at: destination, resultingItemURL: nil)
+            }
+            try files.copyItem(at: running, to: destination)
+            if files.isDeletableFile(atPath: source.path) {
+                try? files.trashItem(at: source, resultingItemURL: nil)
+            }
         }
-        if files.fileExists(atPath: destination.path) {
-            try files.trashItem(at: destination, resultingItemURL: nil)
-        }
-        try files.copyItem(at: source, to: destination)
-        if files.isDeletableFile(atPath: source.path) {
-            try? files.trashItem(at: source, resultingItemURL: nil)
-        }
+        try AppBundle.clearQuarantine(destination)
         log.info("Moved the app to \(destination.path, privacy: .public)")
         return destination
     }
