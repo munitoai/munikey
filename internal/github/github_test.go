@@ -39,7 +39,8 @@ func TestAMintedTokenCarriesOnlyTheProfileAndASignedAppToken(t *testing.T) {
 				t.Errorf("body %+v", body)
 			}
 			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(map[string]string{"token": "ghs_1", "expires_at": "2027-01-15T08:00:00Z"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"token": "ghs_1", "expires_at": "2027-01-15T08:00:00Z",
+				"repositories": []map[string]string{{"name": "broker", "full_name": "acme/broker"}}})
 		case r.Method == http.MethodDelete && r.URL.Path == "/installation/token":
 			revoked = r.Header.Get("Authorization")
 			w.WriteHeader(http.StatusNoContent)
@@ -51,7 +52,7 @@ func TestAMintedTokenCarriesOnlyTheProfileAndASignedAppToken(t *testing.T) {
 	m := NewMinter(server.URL)
 	m.Now = func() time.Time { return now }
 	token, err := m.Mint(context.Background(), "Iv23li", keyPEM, 42, []string{"broker"}, map[string]string{"contents": "read"})
-	if err != nil || token.Value != "ghs_1" || token.ExpiresAt.Year() != 2027 {
+	if err != nil || token.Value != "ghs_1" || token.ExpiresAt.Year() != 2027 || strings.Join(token.FullNames(), ",") != "acme/broker" {
 		t.Fatalf("got %+v, %v", token, err)
 	}
 	if err := m.Revoke(context.Background(), token.Value); err != nil || revoked != "Bearer ghs_1" {

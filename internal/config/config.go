@@ -149,10 +149,12 @@ type GitHub struct {
 	API            string            `toml:"api,omitempty"`
 	// Owner and Installed describe an installation whose each repository the profile gives: its account, and the
 	// repositories that it had at the connection.
-	Owner          string   `toml:"-"`
-	Installed      []string `toml:"-"`
-	AllInstalled   bool     `toml:"-"`
-	fromConnection bool
+	Owner        string   `toml:"-"`
+	Installed    []string `toml:"-"`
+	AllInstalled bool     `toml:"-"`
+	// InstallationAccount is the account of the installation of the connection, such as "acme".
+	InstallationAccount string `toml:"-"`
+	fromConnection      bool
 }
 
 // MCP reaches one remote MCP server for the agent, such as Linear's. The broker keeps its OAuth sign-in, refreshes
@@ -486,6 +488,45 @@ func envName(name string) bool {
 		}
 	}
 	return true
+}
+
+// ForeignRepository names the first repository of the profile whose account is not the account of the installation.
+// GitHub mints for repositories by name only, so "acme/app" would get "app" of the installation of another account.
+func (g *GitHub) ForeignRepository() string {
+	if g.InstallationAccount == "" {
+		return ""
+	}
+	for _, repo := range g.Repositories {
+		if i := strings.Index(repo, "/"); i > 0 && !strings.EqualFold(repo[:i], g.InstallationAccount) {
+			return repo
+		}
+	}
+	return ""
+}
+
+// Unnamed names the first repository of a token that the profile does not name. A profile with no repositories names
+// each repository of the installation.
+func (g *GitHub) Unnamed(fullNames []string) string {
+	if len(g.Repositories) == 0 {
+		return ""
+	}
+	for _, name := range fullNames {
+		named := false
+		for _, repo := range g.Repositories {
+			if strings.Contains(repo, "/") {
+				named = strings.EqualFold(repo, name)
+			} else {
+				named = strings.EqualFold(repo, name[strings.LastIndex(name, "/")+1:])
+			}
+			if named {
+				break
+			}
+		}
+		if !named {
+			return name
+		}
+	}
+	return ""
 }
 
 // RepositoryNames are the names that GitHub's token request takes: without the owner.

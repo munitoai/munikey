@@ -59,13 +59,22 @@ func (s *Services) GitHub(ctx context.Context, g *grant, repository string) (wir
 		}
 		return wire.TokenResponse{Token: token, Username: "x-access-token"}, nil
 	}
+	if repo := gh.ForeignRepository(); repo != "" {
+		return wire.TokenResponse{}, refusal(fmt.Sprintf("%s is not a repository of %s, the account of the GitHub App installation", repo, gh.InstallationAccount))
+	}
 	key, err := resolver.Get(ctx, gh.PrivateKey)
 	if err != nil {
 		return wire.TokenResponse{}, err
 	}
-	token, err := s.NewMinter(gh.API).Mint(ctx, gh.AppClientID, []byte(key), gh.InstallationID, gh.RepositoryNames(), gh.Permissions)
+	minter := s.NewMinter(gh.API)
+	token, err := minter.Mint(ctx, gh.AppClientID, []byte(key), gh.InstallationID, gh.RepositoryNames(), gh.Permissions)
 	if err != nil {
 		return wire.TokenResponse{}, err
+	}
+	// GitHub matched the repositories by name, so a token can hold a repository of the same name of another account.
+	if repo := gh.Unnamed(token.FullNames()); repo != "" {
+		_ = minter.Revoke(context.WithoutCancel(ctx), token.Value)
+		return wire.TokenResponse{}, refusal(fmt.Sprintf("GitHub gave %s, which the profile does not name; Munikey revoked the token", repo))
 	}
 	lease := gh.Away == config.AwayLease
 	if lease {

@@ -230,6 +230,52 @@ func TestWithNoFileTheConnectionsMakeTheProfileDev(t *testing.T) {
 	}
 }
 
+func TestAProfileNamesOnlyRepositoriesOfTheAccountOfTheInstallation(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "munikey.toml")
+	conns := &Connections{GitHub: &GitHubConnection{Owner: "acme", ClientID: "Iv1", PrivateKey: "keychain:munikey/k", InstallationID: 7,
+		All: true, Permissions: map[string]string{"contents": "write", "metadata": "read"}}}
+	if err := conns.Save(ConnectionsPath(file)); err != nil {
+		t.Fatal(err)
+	}
+	profile := "[profiles.dev.github]\nrepositories = [\"acme/app\", \"other/app\"]\npermissions = { contents = \"read\" }\n"
+	if err := os.WriteFile(file, []byte(profile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := cfg.Profile("dev")
+	// GitHub mints by name only, so "other/app" would give "acme/app" under another name.
+	if p.GitHub.InstallationAccount != "acme" || p.GitHub.ForeignRepository() != "other/app" {
+		t.Fatalf("the installation account %q, the foreign repository %q", p.GitHub.InstallationAccount, p.GitHub.ForeignRepository())
+	}
+	// GitHub ignores the case of a name, and a name with no account is a repository of the installation.
+	g := &GitHub{InstallationAccount: "Acme", Repositories: []string{"acme/App", "infra"}}
+	if repo := g.ForeignRepository(); repo != "" {
+		t.Fatalf("foreign %q", repo)
+	}
+	for _, c := range []struct {
+		names []string
+		want  string
+	}{
+		{[]string{"acme/app", "acme/infra"}, ""},
+		{[]string{"ACME/APP"}, ""},
+		{[]string{"acme/app", "other/app"}, "other/app"},
+		{[]string{"acme/secret-plans"}, "acme/secret-plans"},
+		{nil, ""},
+	} {
+		if got := g.Unnamed(c.names); got != c.want {
+			t.Errorf("unnamed of %v: %q, want %q", c.names, got, c.want)
+		}
+	}
+	// A profile with no repositories gives each repository of the installation.
+	if got := (&GitHub{}).Unnamed([]string{"acme/anything"}); got != "" {
+		t.Fatalf("a profile with no repositories: %q", got)
+	}
+}
+
 func TestAnyMCPServerComesFromItsConnection(t *testing.T) {
 	conns := &Connections{MCP: map[string]*MCPConnection{}}
 	conns.MCP["linear"] = &MCPConnection{ClientID: "dcr-1", Token: "keychain:munikey/mcp-linear", URL: LinearMCP,

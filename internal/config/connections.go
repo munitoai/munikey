@@ -148,6 +148,7 @@ func (p *Profile) connect(c *Connections) {
 	}
 	if g, conn := p.GitHub, c.GitHub; g != nil && conn != nil && g.Token == "" && g.AppClientID == "" {
 		g.AppClientID, g.PrivateKey, g.InstallationID, g.fromConnection = conn.ClientID, conn.PrivateKey, conn.InstallationID, true
+		g.InstallationAccount = conn.Owner
 		if g.API == "" {
 			g.API = conn.API
 		}

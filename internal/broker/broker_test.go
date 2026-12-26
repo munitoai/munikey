@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"github.com/munitoai/munikey/internal/client"
+	"github.com/munitoai/munikey/internal/config"
+	"github.com/munitoai/munikey/internal/github"
 	"github.com/munitoai/munikey/internal/wire"
 )
 
@@ -163,14 +165,23 @@ type fakeGitHub struct {
 	minted  atomic.Int32
 	mu      sync.Mutex
 	revoked []string
+	// full names are the repositories that each token holds, such as "acme/app".
+	full []string
 }
 
 func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/access_tokens"):
 		n := f.minted.Add(1)
+		f.mu.Lock()
+		repositories := []map[string]string{}
+		for _, name := range f.full {
+			repositories = append(repositories, map[string]string{"full_name": name})
+		}
+		f.mu.Unlock()
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(map[string]any{"token": fmt.Sprintf("ghs_%d", n), "expires_at": time.Now().Add(time.Hour)})
+		_ = json.NewEncoder(w).Encode(map[string]any{"token": fmt.Sprintf("ghs_%d", n), "expires_at": time.Now().Add(time.Hour),
+			"repositories": repositories})
 	case r.Method == http.MethodDelete:
 		f.mu.Lock()
 		f.revoked = append(f.revoked, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
@@ -404,6 +415,40 @@ func TestAGrantGivesItsProfileAndOnlyItsProfileThroughTheTunnel(t *testing.T) {
 		if !strings.Contains(string(audit), event) {
 			t.Fatalf("the audit trail lacks %s", event)
 		}
+	}
+}
+
+func TestATokenThatHoldsARepositoryOfAnotherAccountEndsRevoked(t *testing.T) {
+	r := newRig(t)
+	// GitHub mints by name only, so an installation of another account can give its own "app".
+	r.github.mu.Lock()
+	r.github.full = []string{"other/app"}
+	r.github.mu.Unlock()
+	ctx := context.Background()
+	if _, err := r.d.Start(ctx, StartRequest{Profile: "dev", Target: "sbx-1"}); err != nil {
+		t.Fatal(err)
+	}
+	token, err := r.client(t, "sbx-1").Token(ctx, "github", "acme/app")
+	if err == nil || token.Token != "" || !strings.Contains(err.Error(), "other/app") {
+		t.Fatalf("token %+v %v", token, err)
+	}
+	r.github.mu.Lock()
+	defer r.github.mu.Unlock()
+	if strings.Join(r.github.revoked, ",") != "ghs_1" {
+		t.Fatalf("github revoked %v", r.github.revoked)
+	}
+}
+
+func TestAProfileThatNamesAnotherAccountGetsNoToken(t *testing.T) {
+	s := NewServices()
+	s.NewMinter = func(string) *github.Minter {
+		t.Fatal("the broker asked GitHub")
+		return nil
+	}
+	g := &grant{profile: &config.Profile{GitHub: &config.GitHub{AppClientID: "Iv23li", PrivateKey: "file:/nonexistent",
+		InstallationID: 7, InstallationAccount: "acme", Repositories: []string{"acme/app", "other/app"}}}}
+	if _, err := s.GitHub(context.Background(), g, "acme/app"); err == nil || !strings.Contains(err.Error(), "other/app is not a repository of acme") {
+		t.Fatalf("got %v", err)
 	}
 }
 

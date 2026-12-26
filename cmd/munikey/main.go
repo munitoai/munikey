@@ -615,11 +615,18 @@ func check(ctx context.Context, args []string) error {
 					_, err = github.ParseKey([]byte(key))
 				}
 				report(name, "github app key", err)
-				if err == nil && *mint {
+				if repo := g.ForeignRepository(); repo != "" {
+					report(name, "github repositories", fmt.Errorf("%s is not a repository of %s, the account of the GitHub App installation", repo, g.InstallationAccount))
+				} else if err == nil && *mint {
 					minter := github.NewMinter(g.API)
 					token, err := minter.Mint(ctx, g.AppClientID, []byte(key), g.InstallationID, g.RepositoryNames(), g.Permissions)
 					if err == nil {
-						err = minter.Revoke(ctx, token.Value)
+						if repo := g.Unnamed(token.FullNames()); repo != "" {
+							err = fmt.Errorf("GitHub gave %s, which the profile does not name", repo)
+						}
+						if revoke := minter.Revoke(ctx, token.Value); err == nil {
+							err = revoke
+						}
 					}
 					report(name, "github mint and revoke", err)
 				}
