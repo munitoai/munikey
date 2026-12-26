@@ -25,6 +25,19 @@ import (
 type Token struct {
 	Value     string    `json:"token"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// Repositories are the repositories of a token that GitHub cut to a list.
+	Repositories []struct {
+		FullName string `json:"full_name"`
+	} `json:"repositories"`
+}
+
+// FullNames gives the full names of the repositories of the token, such as "acme/app".
+func (t Token) FullNames() []string {
+	names := make([]string, 0, len(t.Repositories))
+	for _, repo := range t.Repositories {
+		names = append(names, repo.FullName)
+	}
+	return names
 }
 
 // Minter calls the GitHub API.

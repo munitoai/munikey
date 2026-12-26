@@ -15,7 +15,9 @@ profile, for a limited time, after one approval.
 - **No root credential leaves your machine** in the tunnel and lease modes: not a private key of a GitHub App, not a
   refresh token of an MCP server.
 - **A credential that enters a sandbox is short and narrow** where the service allows it. A GitHub token carries only
-  the repositories and permissions of the profile, and GitHub ends it after one hour.
+  the repositories and permissions of the profile, and GitHub ends it after one hour. GitHub finds a repository by
+  its name only, so Munikey refuses a profile that names a repository of another account. Munikey also revokes a
+  token that holds a repository that the profile does not name.
 - **A grant ends**: at its end time, when you revoke it, or when its sandbox detaches. Munikey then revokes each
   lease that it gave, where the service can revoke it, and the client daemon drops each credential of the grant.
 - **No token is written to a disk in the sandbox.** The client daemon keeps each token and lease in its memory.
