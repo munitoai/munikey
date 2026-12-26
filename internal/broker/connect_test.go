@@ -35,6 +35,9 @@ type fakeGitHubWeb struct {
 	manifest map[string]any
 	minted   int
 	scopes   []string
+	// conversions counts the new apps, and account is the account of installation 7 ("acme" when empty).
+	conversions int
+	account     string
 }
 
 func (f *fakeGitHubWeb) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -47,6 +50,7 @@ func (f *fakeGitHubWeb) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		redirect, _ := f.manifest["redirect_url"].(string)
 		http.Redirect(w, r, redirect+"?code=the-code&state="+r.URL.Query().Get("state"), http.StatusFound)
 	case r.Method == http.MethodPost && r.URL.Path == "/app-manifests/the-code/conversions":
+		f.conversions++
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": 1, "slug": "munikey-acme", "client_id": "Iv1acme", "pem": f.pem,
 			"owner": map[string]any{"login": "acme"}, "permissions": map[string]string{"contents": "write", "pull_requests": "write", "issues": "write", "metadata": "read"}})
@@ -54,7 +58,11 @@ func (f *fakeGitHubWeb) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		setup, _ := f.manifest["setup_url"].(string)
 		http.Redirect(w, r, setup+"?installation_id=7&setup_action=install&state="+r.URL.Query().Get("state"), http.StatusFound)
 	case r.Method == http.MethodGet && r.URL.Path == "/app/installations/7":
-		_ = json.NewEncoder(w).Encode(map[string]any{"id": 7, "account": map[string]any{"login": "acme"}, "repository_selection": "selected",
+		account := f.account
+		if account == "" {
+			account = "acme"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": 7, "account": map[string]any{"login": account}, "repository_selection": "selected",
 			"permissions": map[string]string{"contents": "write", "pull_requests": "write", "issues": "write", "metadata": "read"}})
 	case r.Method == http.MethodPost && r.URL.Path == "/app/installations/7/access_tokens":
 		var body map[string]any
@@ -242,6 +250,30 @@ func TestConnectMakesTheAppsAndAGrantNeedsNoFile(t *testing.T) {
 	lin.mu.Unlock()
 	if bearers != "Bearer lin-access-1" {
 		t.Fatalf("Linear's MCP server got %q", bearers)
+	}
+
+	// A second connect keeps the app and its key, and installs the app again, such as after its move to an
+	// organization.
+	gh.mu.Lock()
+	gh.account = "acme-labs"
+	gh.mu.Unlock()
+	flow, err = conn.Start(ctx, ConnectRequest{Service: "github"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if flow.App != "munikey-acme" || flow.URL != ghServer.URL+"/apps/munikey-acme/installations/new?state="+flow.State {
+		t.Fatalf("the second flow %+v", flow)
+	}
+	if page := browser(t, flow.URL); !strings.Contains(page, "connected to GitHub") {
+		t.Fatalf("the last page: %s", page)
+	}
+	gh.mu.Lock()
+	conversions := gh.conversions
+	gh.mu.Unlock()
+	conns, _ := config.LoadConnections(config.ConnectionsPath(r.d.ConfigPath))
+	if conversions != 1 || conns.GitHub.Slug != "munikey-acme" || conns.GitHub.Owner != "acme-labs" || conns.GitHub.InstallationID != 7 ||
+		!strings.HasSuffix(conns.GitHub.PrivateKey, "github-app-munikey-acme") {
+		t.Fatalf("after the second connect: %d apps, %+v", conversions, conns.GitHub)
 	}
 
 	// Disconnect deletes the secret, and the profile loses the account.
