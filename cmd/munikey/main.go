@@ -485,7 +485,7 @@ func connect(ctx context.Context, args []string) error {
 		req.URL, rest = rest[0], rest[1:]
 	}
 	fs := flag.NewFlagSet("connect "+args[0], flag.ContinueOnError)
-	fs.StringVar(&req.Owner, "org", "", "make the GitHub App in this organization, not in your own account")
+	fs.StringVar(&req.Owner, "org", "", "make the GitHub App in this organization, of which you are an owner or an app manager")
 	fs.StringVar(&req.Name, "name", "", "the name of the MCP server, which agents see, such as notion")
 	if err := fs.Parse(rest); err != nil {
 		return err

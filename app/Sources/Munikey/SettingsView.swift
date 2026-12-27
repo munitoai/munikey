@@ -283,7 +283,7 @@ struct ConnectionRow: View {
             Button("Connect") { Task { await model.connect(request(owner: organization)) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The name of the organization, as in github.com/NAME.")
+            Text("The name of the organization, as in github.com/NAME. Only an owner or an app manager of the organization can make the app there.")
         }
     }
 
