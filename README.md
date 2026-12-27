@@ -209,10 +209,11 @@ munikey connect key munito --from munito-login   # the key that munito login sav
 
 - **GitHub:** Munikey makes a GitHub App of your own. In the browser, you click **Create GitHub App**, then you choose
   the repositories and click **Install**. GitHub gives the key of the app to Munikey, which keeps it in your Keychain.
-  No server of Munito holds a key, so each token that Munikey mints stays narrow and yours. Each profile names only
-  repositories of the account where the app is installed. To move the app to an organization, transfer it in the
-  **Advanced** settings of the app at GitHub, then run `munikey connect github` again: Munikey keeps the app and its
-  key, and opens the page where you install it.
+  No server of Munito holds a key, so each token that Munikey mints stays narrow and yours. With `--org NAME`, the app
+  lives in that organization: GitHub lets only an owner or an app manager of the organization make it, and installs a
+  private app only on the account that owns it. Each profile names only repositories of the account where the app is
+  installed. To move the app to an organization, transfer it in the **Advanced** settings of the app at GitHub, then
+  run `munikey connect github` again: Munikey keeps the app and its key, and opens the page where you install it.
 - **An MCP server:** Munikey finds the OAuth server of the MCP server, registers itself there, and you approve it
   once. No app is needed. Its name comes from its host, such as `notion` from `mcp.notion.com`, or from `--name`.
 - **The key of `munito login`:** one click. Munikey reads it from `~/.config/munito/auth.json` into your Keychain.
