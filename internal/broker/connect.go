@@ -594,42 +594,68 @@ func (c *Connector) githubInstalled(w http.ResponseWriter, r *http.Request) {
 		c.fail(w, f, errors.New("GitHub gave no installation"))
 		return
 	}
-	conn := *f.github
-	key, err := c.Resolver.Get(r.Context(), conn.PrivateKey)
+	conn, err := c.readInstallation(r.Context(), *f.github, id)
 	if err != nil {
 		c.fail(w, f, err)
 		return
 	}
-	minter := github.NewMinter(c.GitHubAPI)
-	minter.HTTP = c.HTTP
-	installation, err := minter.Installation(r.Context(), conn.ClientID, []byte(key), id)
-	if err != nil {
-		c.fail(w, f, err)
-		return
-	}
-	token, err := minter.Mint(r.Context(), conn.ClientID, []byte(key), id, nil, map[string]string{"metadata": "read"})
-	if err != nil {
-		c.fail(w, f, err)
-		return
-	}
-	repositories, err := minter.Repositories(r.Context(), token.Value)
-	_ = minter.Revoke(context.WithoutCancel(r.Context()), token.Value)
-	if err != nil {
-		c.fail(w, f, err)
-		return
-	}
-	conn.InstallationID, conn.Owner, conn.Repositories = id, installation.Account.Login, repositories
-	conn.All, conn.Connected = installation.Selection == "all", c.Now()
-	if installation.Permissions != nil {
-		conn.Permissions = installation.Permissions
-	}
+	conn.Connected = c.Now()
 	if err := c.save(func(conns *config.Connections) { conns.GitHub = &conn }); err != nil {
 		c.fail(w, f, err)
 		return
 	}
-	detail := fmt.Sprintf("the app %s on %s, with %d repositories", conn.Slug, conn.Owner, len(repositories))
+	detail := fmt.Sprintf("the app %s on %s, with %d repositories", conn.Slug, conn.Owner, len(conn.Repositories))
 	c.finish(f, detail, nil)
 	page(w, http.StatusOK, "Munikey is connected to GitHub", "Munikey uses "+detail+". You can close this tab.")
+}
+
+// readInstallation reads an installation of the app of conn with the key of the app: its account, its permissions,
+// and its repositories, which one token that only reads metadata lists. Munikey revokes that token at once.
+func (c *Connector) readInstallation(ctx context.Context, conn config.GitHubConnection, id int64) (config.GitHubConnection, error) {
+	key, err := c.Resolver.Get(ctx, conn.PrivateKey)
+	if err != nil {
+		return conn, err
+	}
+	minter := github.NewMinter(c.GitHubAPI)
+	minter.HTTP = c.HTTP
+	installation, err := minter.Installation(ctx, conn.ClientID, []byte(key), id)
+	if err != nil {
+		return conn, err
+	}
+	token, err := minter.Mint(ctx, conn.ClientID, []byte(key), id, nil, map[string]string{"metadata": "read"})
+	if err != nil {
+		return conn, err
+	}
+	repositories, err := minter.Repositories(ctx, token.Value)
+	_ = minter.Revoke(context.WithoutCancel(ctx), token.Value)
+	if err != nil {
+		return conn, err
+	}
+	conn.InstallationID, conn.Owner, conn.Repositories = id, installation.Account.Login, repositories
+	conn.All = installation.Selection == "all"
+	if installation.Permissions != nil {
+		conn.Permissions = installation.Permissions
+	}
+	return conn, nil
+}
+
+// RefreshGitHub reads the installation of the connected app again. The person chooses the repositories of the app at
+// GitHub, and GitHub tells Munikey nothing, so the connection keeps the list of its last read. With no GitHub
+// connection, it does nothing.
+func (c *Connector) RefreshGitHub(ctx context.Context) error {
+	conns, err := config.LoadConnections(c.Path)
+	if err != nil || conns.GitHub == nil {
+		return err
+	}
+	conn, err := c.readInstallation(ctx, *conns.GitHub, conns.GitHub.InstallationID)
+	if err != nil {
+		return fmt.Errorf("read the installation of the app %s, or run munikey connect github to install it again: %w", conns.GitHub.Slug, err)
+	}
+	if err := c.save(func(all *config.Connections) { all.GitHub = &conn }); err != nil {
+		return err
+	}
+	c.changed()
+	return nil
 }
 
 func (c *Connector) onlyGitHubFlow() (*flow, bool) {

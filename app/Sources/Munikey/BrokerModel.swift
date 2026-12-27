@@ -124,6 +124,17 @@ final class BrokerModel {
         }
     }
 
+    /// Reads the repositories of the GitHub App again, after the person chose them at GitHub.
+    func refreshGitHub() async {
+        guard !isPreview else { return }
+        do {
+            connections = try await client.refreshGitHub()
+        } catch {
+            connectError = error.localizedDescription
+        }
+        await loadProfiles()
+    }
+
     func loadConnections() async {
         guard !isPreview else { return }
         connections = (try? await client.connections()) ?? []

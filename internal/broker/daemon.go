@@ -320,6 +320,18 @@ func (d *Daemon) controlHandler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, views)
 	})
+	mux.HandleFunc("POST /v1/connections/github/refresh", func(w http.ResponseWriter, r *http.Request) {
+		if err := d.Connector.RefreshGitHub(r.Context()); err != nil {
+			writeError(w, http.StatusBadGateway, err)
+			return
+		}
+		views, err := d.Connector.Connections()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, views)
+	})
 	mux.HandleFunc("DELETE /v1/connections/{service}", func(w http.ResponseWriter, r *http.Request) {
 		if err := d.Connector.Disconnect(r.Context(), r.PathValue("service")); err != nil {
 			writeError(w, http.StatusBadRequest, err)

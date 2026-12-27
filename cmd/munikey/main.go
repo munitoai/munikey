@@ -524,8 +524,12 @@ func connect(ctx context.Context, args []string) error {
 
 func connections(ctx context.Context) error {
 	var views []broker.ConnectionView
-	if err := call(ctx, http.MethodGet, "/v1/connections", nil, &views); err != nil {
-		return err
+	// The person chooses the repositories of the GitHub App at GitHub, so the list comes from GitHub each time.
+	if err := call(ctx, http.MethodPost, "/v1/connections/github/refresh", nil, &views); err != nil {
+		fmt.Fprintf(os.Stderr, "munikey: GitHub: %v\n", err)
+		if err := call(ctx, http.MethodGet, "/v1/connections", nil, &views); err != nil {
+			return err
+		}
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	for _, v := range views {

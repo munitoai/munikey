@@ -222,8 +222,8 @@ munikey connect key munito --from munito-login   # the key that munito login sav
   to `api.openai.com`.
 
 With no file of profiles, the profile `dev` gives each connected account in lease mode: GitHub with the egress proxy,
-each MCP server, and each API key. `munikey connections` shows what is connected, and `munikey disconnect`
-deletes it.
+each MCP server, and each API key. `munikey connections` shows what is connected, with the repositories of the
+GitHub App as GitHub has them now, and `munikey disconnect` deletes it.
 
 Edit profiles in the app, under **Settings > Profiles**: the repositories and the permissions of GitHub, the MCP servers
 and their tools, the API keys, and the longest grant. The app writes `~/.config/munikey/munikey.toml`, and keeps each
