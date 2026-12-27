@@ -175,6 +175,9 @@ final class TestServer: @unchecked Sendable {
 @Suite struct SocketTests {
     @Test func theClientCallsTheBrokerOverAUnixSocket() async throws {
         let server = try TestServer { request in
+            if request.hasPrefix("POST ") && !request.hasPrefix("POST /v1/connections/github/refresh ") {
+                return sized(status: "400 Bad Request", body: #"{"error":"an unexpected path"}"#)
+            }
             if request.hasPrefix("DELETE /v1/grants/g_1 ") {
                 return sized(status: "404 Not Found", body: #"{"error":"no grant g_1"}"#)
             }
@@ -188,6 +191,7 @@ final class TestServer: @unchecked Sendable {
         defer { server.stop() }
         let client = ControlClient(socketPath: server.path)
         #expect(try await client.grants().isEmpty)
+        #expect(try await client.refreshGitHub().isEmpty)
         await #expect(throws: BrokerError(message: "no grant g_1")) {
             try await client.revoke(grantID: "g_1")
         }

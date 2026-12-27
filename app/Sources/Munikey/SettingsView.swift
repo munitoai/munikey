@@ -246,6 +246,8 @@ struct ConnectionRow: View {
     @AppStorage("githubOrganization") private var organization = ""
     @ViewState private var choosingOwner = false
     @ViewState private var askingOrganization = false
+    /// The person opened the repositories of the GitHub App at GitHub, so the row reads them again on the return.
+    @ViewState private var choosingRepositories = false
 
     var body: some View {
         IconRow(title: connection.title,
@@ -290,7 +292,10 @@ struct ConnectionRow: View {
     private var actions: some View {
         Menu {
             if let manage = connection.manage.flatMap(URL.init(string:)) {
-                Button("Choose Repositories…", systemImage: "folder.badge.gearshape") { NSWorkspace.shared.open(manage) }
+                Button("Choose Repositories…", systemImage: "folder.badge.gearshape") {
+                    NSWorkspace.shared.open(manage)
+                    choosingRepositories = true
+                }
             }
             if connection.kind == "mcp" {
                 Button("Sign In Again…", systemImage: "arrow.clockwise") { Task { await model.connect(request(owner: nil)) } }
@@ -307,6 +312,11 @@ struct ConnectionRow: View {
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
         .fixedSize()
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard choosingRepositories else { return }
+            choosingRepositories = false
+            Task { await model.refreshGitHub() }
+        }
     }
 
     private func request(owner: String?) -> ConnectRequest {

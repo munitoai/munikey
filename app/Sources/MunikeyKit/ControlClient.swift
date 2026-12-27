@@ -34,6 +34,8 @@ public struct ControlClient: Sendable {
     public func profiles() async throws -> [Profile] { try await get("/v1/profiles") }
     public func audit(limit: Int = 500) async throws -> [AuditEvent] { try await get("/v1/audit?n=\(limit)") }
     public func connections() async throws -> [ConnectionInfo] { try await get("/v1/connections") }
+    /// Reads the repositories of the GitHub App from GitHub again, and gives the connections.
+    public func refreshGitHub() async throws -> [ConnectionInfo] { try await call("POST", "/v1/connections/github/refresh") }
     public func flow(state: String) async throws -> ConnectFlow { try await get("/v1/connect/\(state)") }
 
     public func connect(_ request: ConnectRequest) async throws -> ConnectFlow {

@@ -38,6 +38,8 @@ type fakeGitHubWeb struct {
 	// conversions counts the new apps, and account is the account of installation 7 ("acme" when empty).
 	conversions int
 	account     string
+	// repos are the repositories of installation 7 (acme/app and acme/web when empty).
+	repos []string
 }
 
 func (f *fakeGitHubWeb) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +74,15 @@ func (f *fakeGitHubWeb) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]any{"token": fmt.Sprintf("ghs_c%d", f.minted), "expires_at": time.Now().Add(time.Hour)})
 	case r.Method == http.MethodGet && r.URL.Path == "/installation/repositories":
-		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 2, "repositories": []map[string]string{{"full_name": "acme/app"}, {"full_name": "acme/web"}}})
+		repos := f.repos
+		if len(repos) == 0 {
+			repos = []string{"acme/app", "acme/web"}
+		}
+		list := []map[string]string{}
+		for _, name := range repos {
+			list = append(list, map[string]string{"full_name": name})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(list), "repositories": list})
 	case r.Method == http.MethodDelete && r.URL.Path == "/installation/token":
 		w.WriteHeader(http.StatusNoContent)
 	default:
@@ -276,6 +286,19 @@ func TestConnectMakesTheAppsAndAGrantNeedsNoFile(t *testing.T) {
 		t.Fatalf("after the second connect: %d apps, %+v", conversions, conns.GitHub)
 	}
 
+	// The person chooses other repositories at GitHub, and a refresh reads them. The time of the connection stays.
+	gh.mu.Lock()
+	gh.repos = []string{"acme-labs/api"}
+	gh.mu.Unlock()
+	if err := conn.RefreshGitHub(ctx); err != nil {
+		t.Fatal(err)
+	}
+	refreshed, _ := config.LoadConnections(config.ConnectionsPath(r.d.ConfigPath))
+	if strings.Join(refreshed.GitHub.Repositories, ",") != "acme-labs/api" || !refreshed.GitHub.Connected.Equal(conns.GitHub.Connected) ||
+		refreshed.GitHub.PrivateKey != conns.GitHub.PrivateKey {
+		t.Fatalf("after the refresh: %+v", refreshed.GitHub)
+	}
+
 	// Disconnect deletes the secret, and the profile loses the account.
 	if err := conn.Disconnect(ctx, "github"); err != nil {
 		t.Fatal(err)
@@ -285,6 +308,10 @@ func TestConnectMakesTheAppsAndAGrantNeedsNoFile(t *testing.T) {
 	}
 	if profiles, err := r.d.Profiles(); err != nil || strings.Contains(profiles[0].Summary, "GitHub") {
 		t.Fatalf("after disconnect: %+v %v", profiles, err)
+	}
+	// With no GitHub connection, a refresh does nothing.
+	if err := conn.RefreshGitHub(ctx); err != nil {
+		t.Fatalf("a refresh with no GitHub: %v", err)
 	}
 }
 
