@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -31,6 +32,13 @@ func Discover(ctx context.Context, client *http.Client, mcp string) (Server, err
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return Server{}, fmt.Errorf("mcpauth: bad MCP address %q", mcp)
 	}
+	// The MCP server names each other address, so a hostile server could send the code and the refresh token to a
+	// plain http address, or to an address in the local network. Each address must use https. A test server on a
+	// loopback host may name other loopback addresses over http.
+	local := u.Scheme == "http" && loopback(u.Hostname())
+	if u.Scheme != "https" && !local {
+		return Server{}, fmt.Errorf("mcpauth: the MCP address %q does not use https", mcp)
+	}
 	origin := u.Scheme + "://" + u.Host
 	var resource struct {
 		Resource string   `json:"resource"`
@@ -46,12 +54,23 @@ func Discover(ctx context.Context, client *http.Client, mcp string) (Server, err
 		return Server{}, fmt.Errorf("mcpauth: %s names no authorization server", mcp)
 	}
 	issuer := strings.TrimRight(resource.Servers[0], "/")
+	if err := secure(issuer, local); err != nil {
+		return Server{}, err
+	}
 	var server Server
 	if err := get(ctx, client, issuer+"/.well-known/oauth-authorization-server", &server); err != nil {
 		return Server{}, err
 	}
 	if server.Authorize == "" || server.Token == "" {
 		return Server{}, fmt.Errorf("mcpauth: the server %s has no authorization or token endpoint", issuer)
+	}
+	for _, address := range []string{server.Authorize, server.Token, server.Registration, server.Revocation} {
+		if address == "" {
+			continue
+		}
+		if err := secure(address, local); err != nil {
+			return Server{}, err
+		}
 	}
 	server.Resource = resource.Resource
 	if server.Resource == "" {
@@ -98,6 +117,20 @@ func Register(ctx context.Context, client *http.Client, server Server, name, red
 		return "", fmt.Errorf("mcpauth: the registration gave no client ID")
 	}
 	return answer.ClientID, nil
+}
+
+// secure accepts an https address, and an http address on a loopback host when local is true.
+func secure(address string, local bool) error {
+	u, err := url.Parse(address)
+	if err == nil && u.Host != "" && (u.Scheme == "https" || (local && u.Scheme == "http" && loopback(u.Hostname()))) {
+		return nil
+	}
+	return fmt.Errorf("mcpauth: the MCP server named %q, which is not an https address", address)
+}
+
+func loopback(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || (ip != nil && ip.IsLoopback())
 }
 
 func get(ctx context.Context, client *http.Client, address string, out any) error {
